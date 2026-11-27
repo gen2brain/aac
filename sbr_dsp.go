@@ -61,6 +61,12 @@ type sbrState struct {
 	psData []byte
 	psBits int
 	down   bool
+
+	ps  *psState
+	xs  [sbrMaxSlots + psLookahead][64]complex64
+	psL [sbrMaxSlots][64]complex64
+	psR [sbrMaxSlots][64]complex64
+	psV [1280]float32
 }
 
 type qmfBank struct {
@@ -483,30 +489,29 @@ func (ch *sbrChannel) analyze(in []float32, slots int) {
 	}
 }
 
-func (ch *sbrChannel) synthesizeDown(x *[64]complex64, out []float32) {
-	v := ch.synV[:640]
-	copy(v[64:], v[:576])
-	qmfDown.synthesize(x[:32], v[:64])
+func (s *sbrState) synth(v *[1280]float32, x *[64]complex64, out []float32, l int) {
+	if s.down {
+		synthesizeDown(v, x, out[l*32:])
+	} else {
+		synthesize(v, x, out[l*64:])
+	}
+}
+
+func synthesizeDown(v *[1280]float32, x *[64]complex64, out []float32) {
+	w := v[:640]
+	copy(w[64:], w[:576])
+	qmfDown.synthesize(x[:32], w[:64])
 
 	for k := range 32 {
 		var acc float32
 		for n := range 5 {
-			acc += v[128*n+k]*qmfWindow[2*(64*n+k)] + v[128*n+96+k]*qmfWindow[2*(64*n+32+k)]
+			acc += w[128*n+k]*qmfWindow[2*(64*n+k)] + w[128*n+96+k]*qmfWindow[2*(64*n+32+k)]
 		}
 		out[k] = acc / 32768
 	}
 }
 
-func (s *sbrState) synth(ch *sbrChannel, x *[64]complex64, out []float32, l int) {
-	if s.down {
-		ch.synthesizeDown(x, out[l*32:])
-	} else {
-		ch.synthesize(x, out[l*64:])
-	}
-}
-
-func (ch *sbrChannel) synthesize(x *[64]complex64, out []float32) {
-	v := &ch.synV
+func synthesize(v *[1280]float32, x *[64]complex64, out []float32) {
 	copy(v[128:], v[:1152])
 	qmfSyn.synthesize(x[:], v[:128])
 
@@ -885,7 +890,7 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 
 func sqrt32(x float32) float32 { return float32(math.Sqrt(float64(x))) }
 
-func (s *sbrState) process(c int, in, out []float32) {
+func (s *sbrState) process(c int, in, out, right []float32) {
 	ch := s.channel(c)
 	lf := 2 * s.slots
 
@@ -899,42 +904,70 @@ func (s *sbrState) process(c int, in, out []float32) {
 		clear(ch.xLow[c][kx:])
 	}
 
-	var x [64]complex64
+	xs := &s.xs
+	top := 0
 	if !s.valid || s.tables == nil {
 		for l := range lf {
-			x = [64]complex64{}
-			copy(x[:32], ch.xLow[l+sbrHFAdj][:])
-			s.synth(ch, &x, out, l)
+			xs[l] = [64]complex64{}
+			copy(xs[l][:32], ch.xLow[l+sbrHFAdj][:])
 		}
 		for c := range ch.yPrev {
 			clear(ch.yPrev[c][:])
 		}
 		ch.tELastPrev = s.slots
+	} else {
+		t := s.tables
+		f := &s.frames[c]
 
-		return
-	}
+		s.hfGenerate(ch, f)
+		s.adjust(ch, f)
 
-	t := s.tables
-	f := &s.frames[c]
-
-	s.hfGenerate(ch, f)
-	s.adjust(ch, f)
-
-	lTemp := max(2*ch.tELastPrev-lf, 0)
-	for l := range lf {
-		x = [64]complex64{}
-		kxc, mc := t.kx, t.m
-		y := &ch.y[l+sbrHFAdj]
-		if l < lTemp {
-			kxc, mc = ch.kxPrev, ch.mPrev
-			y = &ch.yPrev[l+sbrHFAdj+lf]
+		lTemp := max(2*ch.tELastPrev-lf, 0)
+		for l := range lf {
+			x := &xs[l]
+			*x = [64]complex64{}
+			kxc, mc := t.kx, t.m
+			y := &ch.y[l+sbrHFAdj]
+			if l < lTemp {
+				kxc, mc = ch.kxPrev, ch.mPrev
+				y = &ch.yPrev[l+sbrHFAdj+lf]
+			}
+			copy(x[:min(kxc, 32)], ch.xLow[l+sbrHFAdj][:min(kxc, 32)])
+			copy(x[kxc:min(kxc+mc, 64)], y[kxc:min(kxc+mc, 64)])
 		}
-		copy(x[:min(kxc, 32)], ch.xLow[l+sbrHFAdj][:min(kxc, 32)])
-		copy(x[kxc:min(kxc+mc, 64)], y[kxc:min(kxc+mc, 64)])
-		s.synth(ch, &x, out, l)
+
+		ch.yPrev = ch.y
+		ch.tELastPrev = f.grid.tE[f.grid.numEnv]
+		ch.kxPrev, ch.mPrev = t.kx, t.m
+		top = t.kx + t.m
 	}
 
-	ch.yPrev = ch.y
-	ch.tELastPrev = f.grid.tE[f.grid.numEnv]
-	ch.kxPrev, ch.mPrev = t.kx, t.m
+	if s.ps != nil && right != nil {
+		for l := lf; l < lf+psLookahead; l++ {
+			xs[l] = [64]complex64{}
+			copy(xs[l][:5], ch.xLow[l+sbrHFAdj][:5])
+		}
+
+		present := s.valid && s.psBits > 0
+		if present {
+			ok, err := s.ps.parse(s.psData, s.psBits)
+			present = ok && err == nil
+		}
+
+		if s.ps.process(xs, lf, present, top, s.psL[:lf], s.psR[:lf]) {
+			for l := range lf {
+				s.synth(&ch.synV, &s.psL[l], out, l)
+				s.synth(&s.psV, &s.psR[l], right, l)
+			}
+
+			return
+		}
+	}
+
+	for l := range lf {
+		s.synth(&ch.synV, &xs[l], out, l)
+	}
+	if right != nil {
+		copy(right, out[:len(right)])
+	}
 }

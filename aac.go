@@ -89,6 +89,8 @@ type Decoder struct {
 	cceChan [16]*channel
 
 	sbrOn   bool
+	psOn    bool
+	coreCh  int
 	sbrDown bool
 	sbr     []*sbrState
 
@@ -119,7 +121,7 @@ func NewDecoder(c Config) (*Decoder, error) {
 	switch {
 	case c.ObjectType != aotLC:
 		return nil, ErrUnsupported
-	case c.PS:
+	case c.PS && c.Channels != 1:
 		return nil, ErrUnsupported
 	case c.SBR && c.ExtSampleRate != 2*c.SampleRate && c.ExtSampleRate != c.SampleRate:
 		return nil, ErrUnsupported
@@ -150,8 +152,12 @@ func NewDecoder(c Config) (*Decoder, error) {
 		d.setSlots(defaultSlots[c.ChannelConfig], c.Channels)
 	}
 
-	d.sbrOn = c.SBR
+	d.sbrOn = c.SBR || c.PS
 	d.sbrDown = c.SBR && c.ExtSampleRate == c.SampleRate
+	if d.sbrOn && d.coreCh == 1 {
+		d.psOn = true
+		d.setSlots(d.slots, d.coreCh)
+	}
 
 	return d, nil
 }
@@ -163,11 +169,30 @@ func (d *Decoder) setSlots(s []slot, channels int) {
 	d.slots = s
 	d.used = make([]bool, len(s))
 	d.sbr = make([]*sbrState, len(s))
-	if len(d.chans) != channels {
-		d.chans = make([]channel, channels)
+	d.coreCh = channels
+	out := channels
+	if d.psOn && channels == 1 {
+		out = 2
+	} else {
+		d.psOn = false
+	}
+	if len(d.chans) != out {
+		d.chans = make([]channel, out)
+	}
+	if len(d.done) != channels {
 		d.done = make([]bool, channels)
 	}
-	d.cfg.Channels = channels
+	d.cfg.Channels = out
+}
+
+func (d *Decoder) enablePS() {
+	if d.psOn || d.coreCh != 1 {
+		return
+	}
+
+	d.psOn = true
+	d.chans = append(d.chans, channel{})
+	d.cfg.Channels = 2
 }
 
 const (
@@ -515,7 +540,7 @@ func (d *Decoder) decodeBlock(br *bitReader) error {
 			if err != nil {
 				return err
 			}
-			if d.cfg.ChannelConfig == 0 {
+			if d.cfg.ChannelConfig == 0 && !p.equal(d.cfg.pce) {
 				d.cfg.pce = p
 				d.setPCE(p)
 				clear(d.done)
@@ -549,7 +574,7 @@ func (d *Decoder) decodeBlock(br *bitReader) error {
 				}
 			}
 
-			for c := range d.chans {
+			for c := range d.coreCh {
 				if err := d.finish(&d.chans[c]); err != nil {
 					return err
 				}
@@ -709,6 +734,7 @@ func (d *Decoder) decodeSBR(br *bitReader, slot, kind int, crc bool, end int) er
 		d.sbrOn = true
 		d.cfg.SBR = true
 		d.cfg.ExtSampleRate = 2 * d.cfg.SampleRate
+		d.enablePS()
 	}
 
 	s := d.sbrState(slot)
@@ -717,8 +743,8 @@ func (d *Decoder) decodeSBR(br *bitReader, slot, kind int, crc bool, end int) er
 		return err
 	}
 
-	if s.psBits > 0 {
-		return ErrUnsupported
+	if s.psBits > 0 && kind == elemSCE && d.coreCh == 1 {
+		d.cfg.PS = true
 	}
 
 	return nil
@@ -740,9 +766,21 @@ func (d *Decoder) applySBR() {
 			}
 		}
 
+		frame := 2 * d.frame
+		if d.sbrDown {
+			frame = d.frame
+		}
+
 		for c := range n {
 			ch := &d.chans[sl.ch[c]]
-			s.process(c, ch.out[:d.frame], ch.sbrOut[:2*d.frame])
+			var right []float32
+			if d.psOn && sl.kind == elemSCE {
+				if s.ps == nil {
+					s.ps = newPSState()
+				}
+				right = d.chans[1].sbrOut[:frame]
+			}
+			s.process(c, ch.out[:d.frame], ch.sbrOut[:frame], right)
 		}
 
 		s.reset = false

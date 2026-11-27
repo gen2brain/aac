@@ -31,14 +31,17 @@ Samples are float32 in [-1, 1], interleaved, in WAVE channel order.
 
 ### Supported
 
-AAC-LC and HE-AAC (SBR, including downsampled SBR) at every sampling rate, 1024 and 960 sample
-frames, 1 to 8 channels (channel configurations 1-7, 11, 12, 14 and program config elements),
+AAC-LC, HE-AAC (SBR, including downsampled SBR) and HE-AAC v2 (parametric stereo) at every
+sampling rate, 1024 and 960 sample frames, 1 to 8 channels (channel configurations 1-7, 11, 12,
+14 and program config elements),
 M/S and intensity stereo, PNS, TNS, pulse data, coupling channels, ADTS with CRC and multiple raw
 data blocks. It passes the ISO/IEC 14496-26 AAC-LC conformance streams.
+
+Mono HE-AAC streams decode to two channels, since parametric stereo may start at any frame.
 
 ### Credits
 
 The Huffman codebooks and scalefactor band tables are generated from the data files of
 [miniaac](https://buffering.party/software/miniaac/) (0BSD).
-The SBR tables (QMF prototype, Huffman codebooks, noise table) are generated from
+The SBR and PS tables (QMF prototype, Huffman codebooks, noise table, hybrid filters) are generated from
 [oxideav-aac](https://github.com/OxideAV/oxideav-aac) (MIT, Copyright (c) 2026 Karpelès Lab Inc.).

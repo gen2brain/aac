@@ -1,5 +1,7 @@
 package aac
 
+import "slices"
+
 const (
 	aotMain = 1
 	aotLC   = 2
@@ -35,6 +37,10 @@ type pce struct {
 	side  []pceElem
 	back  []pceElem
 	lfe   []int
+}
+
+func (p *pce) equal(o *pce) bool {
+	return o != nil && slices.Equal(p.front, o.front) && slices.Equal(p.side, o.side) && slices.Equal(p.back, o.back) && slices.Equal(p.lfe, o.lfe)
 }
 
 func (p *pce) channels() int {

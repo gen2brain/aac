@@ -376,12 +376,14 @@ func (r confResult) pass() bool {
 	return r.rms <= lsb/math.Sqrt(12) && r.peak <= 2*lsb
 }
 
-const conformanceBaseline = 436
+const conformanceBaseline = 452
 
 var sbrUnverified = map[string]bool{
 	"al_sbr_i_32_1_new": true, "al_sbr_i_44_1_new": true, "al_sbr_i_48_1_new": true,
 	"al960_sbr_i_32": true, "al960_sbr_i_44": true, "al960_sbr_i_48": true,
 	"al_sbr_gh_32_2": true, "al_sbr_gh_44_2": true, "al_sbr_gh_48_2": true,
+	"al960_sbr_ps_00": true, "al960_sbr_ps_01": true, "al960_sbr_ps_02": true, "al960_sbr_ps_03": true,
+	"al960_sbr_ps_04": true, "al960_sbr_ps_05": true, "al960_sbr_ps_06": true,
 }
 
 func ffmpegReference(path string, nch, frames int) ([]float32, error) {
@@ -541,7 +543,7 @@ func TestConformance(t *testing.T) {
 	var exact, wrong, refused, failed, unverified []string
 	for _, f := range files {
 		name := strings.TrimSuffix(filepath.Base(f), ".mp4")
-		if !strings.HasPrefix(name, "al") && !strings.HasPrefix(name, "am") && !strings.HasPrefix(name, "ap") {
+		if !strings.HasPrefix(name, "al") && !strings.HasPrefix(name, "am") && !strings.HasPrefix(name, "ap") && !strings.HasPrefix(name, "ssc") {
 			continue
 		}
 

@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"encoding/hex"
-	"errors"
 	"io"
 	"math"
 	"math/rand/v2"
@@ -141,7 +140,7 @@ func toS16(v float32) int16 {
 var clipChannels = map[string]int{
 	"fdk_24000": 2, "fdk_32000": 2, "fdk_48000_51": 6, "fdk_48000_71": 8, "fdk_64000": 2, "fdk_96000": 2,
 	"is_44100": 2, "lc_44100": 2, "mono_7350": 1, "mono_8000": 1, "pns_11025": 2, "quad_48000": 4,
-	"he_44100": 2, "he_mono_32000": 1,
+	"he_44100": 2, "he_mono_32000": 2, "hev2_44100": 2,
 }
 
 func TestDecodeReference(t *testing.T) {
@@ -312,7 +311,7 @@ func TestParseConfig(t *testing.T) {
 
 	b, _ = hex.DecodeString("eb8a0800")
 	c, _ = ParseConfig(b)
-	if _, err := NewDecoder(c); !errors.Is(err, ErrUnsupported) {
+	if d, err := NewDecoder(c); err != nil || d.Config().Channels != 2 {
 		t.Errorf("HE-AAC v2: %v", err)
 	}
 }
