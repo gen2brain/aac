@@ -19,18 +19,13 @@ func (d *Decoder) dequant(s *ics, spec []float32) error {
 			for w := range info.groupLen[g] {
 				off := (win + w) * info.winLen
 				q, x := s.q[off+lo:off+hi], spec[off+lo:off+hi]
+				x = x[:len(q)]
 				for i, v := range q {
-					if v < 0 {
-						if -v >= int32(len(invQuant)) {
-							return ErrInvalid
-						}
-						x[i] = -invQuant[-v] * gain
-					} else {
-						if v >= int32(len(invQuant)) {
-							return ErrInvalid
-						}
-						x[i] = invQuant[v] * gain
+					j := v + iqOff
+					if uint32(j) >= uint32(len(invQuant)) {
+						return ErrInvalid
 					}
+					x[i] = invQuant[j] * gain
 				}
 			}
 		}
@@ -206,8 +201,28 @@ func (d *Decoder) filterbank(info *icsInfo, ch *channel) {
 	wl, wr := d.set.long[prev], d.set.long[cur]
 	sl, sr := d.set.short[prev], d.set.short[cur]
 
+	if info.seq == onlyLong {
+		h := n / 2
+		u := buf[:n]
+		d.long.dct4(u, ch.spec[:])
+
+		wl, wr := wl[:n], wr[:n]
+		for i := range h {
+			out[i] = ov[i] + u[h+i]*wl[i]
+			ov[i] = -u[h-1-i] * wr[n-1-i]
+		}
+		for i := h; i < n; i++ {
+			out[i] = ov[i] - u[3*h-1-i]*wl[i]
+			ov[i] = -u[i-h] * wr[n-1-i]
+		}
+
+		ch.shape = cur
+
+		return
+	}
+
 	switch info.seq {
-	case onlyLong, longStart, longStop:
+	case longStart, longStop:
 		d.long.transform(buf, ch.spec[:])
 
 		if info.seq == longStop {

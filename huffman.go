@@ -18,10 +18,17 @@ type huffTable struct {
 
 const huffSub = 1 << 5
 
+type specTable struct {
+	bits  uint
+	prim  uint
+	table []uint64
+}
+
 var (
 	huffOnce   sync.Once
 	huffTables [12]huffTable
 	cbValues   [12][]uint32
+	specTables [12]specTable
 )
 
 var cbLav = [12]int{0, 1, 1, 2, 2, 4, 4, 7, 7, 12, 12, 16}
@@ -98,8 +105,40 @@ func initHuff() {
 				vals[idx] = packed
 			}
 			cbValues[cb] = vals
+
+			h := &huffTables[cb]
+			st := specTable{bits: h.bits, prim: h.prim, table: make([]uint64, len(h.table))}
+			for i, e := range h.table {
+				if e&huffSub != 0 || e&0x1f == 0 {
+					st.table[i] = uint64(e)
+					continue
+				}
+
+				packed := vals[e>>8]
+				var nz uint64
+				if !signed {
+					for d := range dim {
+						if int8(packed>>(8*d)) != 0 {
+							nz++
+						}
+					}
+				}
+				st.table[i] = uint64(packed)<<32 | nz<<8 | uint64(e&0x1f)
+			}
+			specTables[cb] = st
 		}
 	})
+}
+
+func (b *bitReader) spec(t *specTable) uint64 {
+	v := b.peek(t.bits)
+	e := t.table[v>>(t.bits-t.prim)]
+	if e&huffSub != 0 {
+		e = t.table[uint32(e>>8)+v&(1<<(t.bits-t.prim)-1)]
+	}
+	b.skip(uint(e & 0x1f))
+
+	return e
 }
 
 func (b *bitReader) huff(t *huffTable) (int, bool) {

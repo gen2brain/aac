@@ -40,9 +40,11 @@ func rateIndex(rate int) int {
 	return 11
 }
 
+const iqOff = 8192 + 16
+
 var (
 	tablesOnce sync.Once
-	invQuant   [8192 + 16]float32
+	invQuant   [2 * iqOff]float32
 	pow2SF     [256]float32
 	frameSets  [2]frameSet
 )
@@ -76,8 +78,10 @@ func truncateSWB(t []uint16, end uint16) []uint16 {
 
 func initTables() {
 	tablesOnce.Do(func() {
-		for i := range invQuant {
-			invQuant[i] = float32(math.Pow(float64(i), 4.0/3.0))
+		for i := range iqOff {
+			v := float32(math.Pow(float64(i), 4.0/3.0))
+			invQuant[iqOff+i] = v
+			invQuant[iqOff-i] = -v
 		}
 
 		for i := range pow2SF {

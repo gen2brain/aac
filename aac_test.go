@@ -5,11 +5,13 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -212,6 +214,48 @@ func checkEnergy(t *testing.T, pcm []float32, ref []int16, nch int) {
 	}
 }
 
+func TestReset(t *testing.T) {
+	for _, name := range []string{"pns_11025", "he_44100", "hev2_44100", "fdk_48000_71"} {
+		data, err := os.ReadFile("testdata/" + name + ".aac")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		h, err := ParseADTS(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := NewDecoder(h.Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		run := func() []float32 {
+			var pcm []float32
+			for b := data; len(b) > 0; {
+				h, err := ParseADTS(b)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if pcm, err = d.DecodeADTS(pcm, b[:h.FrameLength]); err != nil {
+					t.Fatal(err)
+				}
+				b = b[h.FrameLength:]
+			}
+
+			return pcm
+		}
+
+		first := run()
+		d.Reset()
+		second := run()
+
+		if !slices.Equal(first, second) {
+			t.Errorf("%s: output after Reset differs", name)
+		}
+	}
+}
+
 func TestADTSCRC(t *testing.T) {
 	data, err := os.ReadFile("testdata/lc_44100.aac")
 	if err != nil {
@@ -407,32 +451,90 @@ func FuzzParseConfig(f *testing.F) {
 }
 
 func BenchmarkDecode(b *testing.B) {
-	data, err := os.ReadFile("testdata/lc_44100.aac")
-	if err != nil {
-		b.Fatal(err)
+	for _, name := range []string{"lc_44100", "fdk_48000_51", "he_44100", "hev2_44100"} {
+		b.Run(name, func(b *testing.B) {
+			data, err := os.ReadFile("testdata/" + name + ".aac")
+			if err != nil {
+				b.Fatal(err)
+			}
+
+			var frames [][]byte
+			for len(data) > 0 {
+				h, err := ParseADTS(data)
+				if err != nil {
+					b.Fatal(err)
+				}
+				frames = append(frames, data[:h.FrameLength])
+				data = data[h.FrameLength:]
+			}
+
+			h, _ := ParseADTS(frames[0])
+			d, err := NewDecoder(h.Config)
+			if err != nil {
+				b.Fatal(err)
+			}
+
+			pcm, _ := d.DecodeADTS(nil, frames[0])
+			samples := len(pcm) / d.Config().Channels
+			rate := d.Config().SampleRate
+			if d.Config().SBR {
+				rate = d.Config().ExtSampleRate
+			}
+
+			b.ReportAllocs()
+			b.ResetTimer()
+
+			for i := range b.N {
+				if pcm, err = d.DecodeADTS(pcm[:0], frames[i%len(frames)]); err != nil {
+					b.Fatal(err)
+				}
+			}
+
+			b.ReportMetric(float64(b.N)*float64(samples)/float64(rate)/b.Elapsed().Seconds(), "x-realtime")
+		})
 	}
+}
 
-	h, _ := ParseADTS(data)
-	d, _ := NewDecoder(h.Config)
-
-	var frames [][]byte
-	for len(data) > 0 {
-		h, _ := ParseADTS(data)
-		frames = append(frames, data[:h.FrameLength])
-		data = data[h.FrameLength:]
-	}
-
-	pcm := make([]float32, 0, 2048)
-	b.ResetTimer()
-
-	for i := range b.N {
-		var err error
-		if pcm, err = d.DecodeADTS(pcm[:0], frames[i%len(frames)]); err != nil {
-			b.Fatal(err)
+func BenchmarkKernels(b *testing.B) {
+	initQMF()
+	rng := rand.New(rand.NewPCG(9, 9))
+	fill := func(x []float32) {
+		for i := range x {
+			x[i] = float32(rng.Float64()*2 - 1)
 		}
 	}
 
-	b.ReportMetric(float64(b.N)*1024/44100/b.Elapsed().Seconds(), "x-realtime")
+	for _, n := range []int{2048, 256, 1920} {
+		b.Run(fmt.Sprintf("imdct%d", n), func(b *testing.B) {
+			t := newIMDCT(n, 1)
+			in, out := make([]float32, n/2), make([]float32, n)
+			fill(in)
+			for range b.N {
+				t.transform(out, in)
+			}
+		})
+	}
+
+	b.Run("qmfAnalysis", func(b *testing.B) {
+		var u [64]float32
+		var w [32]complex64
+		fill(u[:])
+		for range b.N {
+			qmfAna.analyze(&u, &w)
+		}
+	})
+
+	b.Run("qmfSynthesis", func(b *testing.B) {
+		var v qmfRing
+		var x [64]complex64
+		var out [64]float32
+		for i := range x {
+			x[i] = complex(float32(rng.Float64()), float32(rng.Float64()))
+		}
+		for range b.N {
+			synthesize(&v, &x, out[:])
+		}
+	})
 }
 
 func TestQMF(t *testing.T) {
@@ -456,7 +558,9 @@ func TestQMF(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		q     *qmfBank
+		q interface {
+			synthesize(x []complex64, v []float32)
+		}
 		bands int
 		off   float64
 	}{{qmfSyn, 64, 255}, {qmfDown, 32, 127.5}} {

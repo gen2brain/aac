@@ -2,6 +2,25 @@ package aac
 
 import "math"
 
+type cceTarget struct {
+	cpe  bool
+	tag  int
+	l, r bool
+}
+
+type cce struct {
+	indSw   bool
+	domain  int
+	targets []cceTarget
+	info    icsInfo
+	cb      [8][64]uint8
+	gains   [17][8][64]float32
+	spec    [1024]float32
+	time    []float32
+}
+
+var cceScale = [4]float64{1.0905077326652577, 1.189207115002721, math.Sqrt2, 2}
+
 func (d *Decoder) decodeCCE(br *bitReader) error {
 	tag := int(br.read(4))
 

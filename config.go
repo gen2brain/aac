@@ -3,23 +3,28 @@ package aac
 import "slices"
 
 const (
-	aotMain = 1
-	aotLC   = 2
-	aotSSR  = 3
-	aotLTP  = 4
-	aotSBR  = 5
-	aotPS   = 29
+	aotLC  = 2
+	aotSBR = 5
+	aotPS  = 29
 )
 
 // Config is a decoded AudioSpecificConfig.
 type Config struct {
-	ObjectType    int
-	SampleRate    int
-	Channels      int
+	// ObjectType is the audio object type of the core coder, 2 for AAC-LC.
+	ObjectType int
+	// SampleRate is the sampling rate of the core coder.
+	SampleRate int
+	// Channels is the number of output channels.
+	Channels int
+	// ChannelConfig is the channel configuration, 0 when a program config element gives the layout.
 	ChannelConfig int
-	FrameLength   int
-	SBR           bool
-	PS            bool
+	// FrameLength is the number of core samples per channel and frame, 1024 or 960.
+	FrameLength int
+	// SBR reports spectral band replication (HE-AAC).
+	SBR bool
+	// PS reports parametric stereo (HE-AAC v2).
+	PS bool
+	// ExtSampleRate is the output sampling rate with SBR.
 	ExtSampleRate int
 
 	sfIndex int
@@ -251,11 +256,16 @@ func ParseConfig(asc []byte) (Config, error) {
 
 // ADTSHeader is the header of an ADTS frame.
 type ADTSHeader struct {
-	Config       Config
-	FrameLength  int
+	// Config is the stream configuration the header describes.
+	Config Config
+	// FrameLength is the frame size in bytes, header included.
+	FrameLength int
+	// HeaderLength is the header size in bytes.
 	HeaderLength int
-	Blocks       int
-	CRC          bool
+	// Blocks is the number of raw data blocks in the frame.
+	Blocks int
+	// CRC reports a frame protected by CRC.
+	CRC bool
 }
 
 // ParseADTS parses the ADTS header at the start of b.

@@ -14,15 +14,14 @@ const (
 )
 
 const (
-	sbrMaxEnv    = 5
-	sbrMaxNoise  = 5
-	sbrMaxBands  = 64
-	sbrHFAdj     = 2
-	sbrHFGen     = 8
-	sbrMaxSlots  = 32
-	sbrMaxPatch  = 6
-	sbrExtPS     = 2
-	sbrMaxPSBits = 8 * (15 + 255)
+	sbrMaxEnv   = 5
+	sbrMaxNoise = 5
+	sbrMaxBands = 64
+	sbrHFAdj    = 2
+	sbrHFGen    = 8
+	sbrMaxSlots = 32
+	sbrMaxPatch = 6
+	sbrExtPS    = 2
 )
 
 type sbrHeader struct {

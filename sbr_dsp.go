@@ -8,13 +8,13 @@ import (
 const sbrCols = sbrMaxSlots + sbrHFGen
 
 type sbrChannel struct {
-	anaX [320]float32
-	synV [1280]float32
+	anaX qmfRing
+	synV qmfRing
 
 	xLow  [sbrCols][32]complex64
 	xHigh [sbrCols][64]complex64
-	y     [sbrCols][64]complex64
-	yPrev [sbrCols][64]complex64
+	ys    [2][sbrCols][64]complex64
+	yi    int
 
 	tELastPrev int
 	kxPrev     int
@@ -62,31 +62,32 @@ type sbrState struct {
 	psBits int
 	down   bool
 
+	gTemp [sbrCols + 4][sbrMaxBands]float32
+	qTemp [sbrCols + 4][sbrMaxBands]float32
+
 	ps  *psState
 	xs  [sbrMaxSlots + psLookahead][64]complex64
 	psL [sbrMaxSlots][64]complex64
 	psR [sbrMaxSlots][64]complex64
-	psV [1280]float32
+	psV qmfRing
 }
 
-type qmfBank struct {
-	fft  *fft
-	pre  []complex64
-	post []complex64
-	re   []float32
-	im   []float32
+type qmfAnalysis struct {
+	fft *fft
+	pre [32]complex64
+	a   [32]complex64
+	b   [32]complex64
+	re  [32]float32
+	im  [32]float32
 }
 
-func newQMFBank(n int, pre, post func(int) complex128, npre, npost int) *qmfBank {
-	q := &qmfBank{fft: newFFT(n), pre: make([]complex64, npre), post: make([]complex64, npost), re: make([]float32, n), im: make([]float32, n)}
-	for i := range q.pre {
-		q.pre[i] = complex64(pre(i))
-	}
-	for i := range q.post {
-		q.post[i] = complex64(post(i))
-	}
-
-	return q
+type qmfSynthesis struct {
+	bands int
+	dct   *imdct
+	re    []float32
+	im    []float32
+	c     []float32
+	s     []float32
 }
 
 func cis(x float64) complex128 {
@@ -97,57 +98,110 @@ func cis(x float64) complex128 {
 
 var (
 	qmfOnce sync.Once
-	qmfAna  *qmfBank
-	qmfSyn  *qmfBank
+	qmfAna  *qmfAnalysis
+	qmfSyn  *qmfSynthesis
 	qmfDown *qmfBank
 )
 
-func initQMF() {
-	qmfOnce.Do(func() {
-		qmfAna = newQMFBank(64,
-			func(n int) complex128 { return cis(math.Pi * float64(n) / 64) },
-			func(k int) complex128 { return 2 * cis(-math.Pi*(float64(k)+0.5)/128) },
-			64, 32)
-		qmfSyn = newQMFBank(128,
-			func(k int) complex128 { return cis(-255*math.Pi*(float64(k)+0.5)/128) / 64 },
-			func(n int) complex128 { return cis(math.Pi * float64(n) / 128) },
-			64, 128)
-		qmfDown = newQMFBank(64,
-			func(k int) complex128 { return cis(-127.5*math.Pi*(float64(k)+0.5)/64) / 64 },
-			func(n int) complex128 { return cis(math.Pi * float64(n) / 64) },
-			32, 64)
-	})
-}
-
-func (q *qmfBank) analyze(u *[64]float32, out *[32]complex64) {
-	re, im, rev := q.re, q.im, q.fft.rev
-	for n, v := range u {
-		j := rev[n]
-		re[j], im[j] = real(q.pre[n])*v, imag(q.pre[n])*v
-	}
-
-	q.fft.inverse(re, im)
-
-	for k := range out {
-		out[k] = q.post[k] * complex(re[k], im[k])
-	}
+type qmfBank struct {
+	fft  *fft
+	pre  []complex64
+	post []complex64
+	re   []float32
+	im   []float32
 }
 
 func (q *qmfBank) synthesize(x []complex64, v []float32) {
-	re, im, rev := q.re, q.im, q.fft.rev
+	re, im := q.re, q.im
 	clear(re)
 	clear(im)
 	for k, c := range x {
 		y := c * q.pre[k]
-		j := rev[k]
-		re[j], im[j] = real(y), imag(y)
+		re[k], im[k] = real(y), imag(y)
 	}
 
 	q.fft.inverse(re, im)
 
+	pos := q.fft.pos
 	for n := range v {
-		p := q.post[n]
-		v[n] = real(p)*re[n] - imag(p)*im[n]
+		p, j := q.post[n], pos[n]
+		v[n] = real(p)*re[j] - imag(p)*im[j]
+	}
+}
+
+func newQMFSynthesis(bands int) *qmfSynthesis {
+	return &qmfSynthesis{
+		bands: bands,
+		dct:   newIMDCT(2*bands, 1.0/64),
+		re:    make([]float32, bands),
+		im:    make([]float32, bands),
+		c:     make([]float32, bands),
+		s:     make([]float32, bands),
+	}
+}
+
+func initQMF() {
+	qmfOnce.Do(func() {
+		qmfAna = &qmfAnalysis{fft: newFFT(32)}
+		for m := range 32 {
+			qmfAna.pre[m] = complex64(cis(math.Pi * float64(m) / 32))
+		}
+		for k := range 32 {
+			r := cis(-math.Pi * (float64(k) + 0.5) / 128)
+			qmfAna.a[k] = complex64(r)
+			qmfAna.b[k] = complex64(r * cis(math.Pi*float64(2*k+1)/64) * -1i)
+		}
+		qmfSyn = newQMFSynthesis(64)
+		qmfDown = &qmfBank{fft: newFFT(64), pre: make([]complex64, 32), post: make([]complex64, 64), re: make([]float32, 64), im: make([]float32, 64)}
+		for k := range 32 {
+			qmfDown.pre[k] = complex64(cis(-127.5*math.Pi*(float64(k)+0.5)/64) / 64)
+		}
+		for n := range 64 {
+			qmfDown.post[n] = complex64(cis(math.Pi * float64(n) / 64))
+		}
+	})
+}
+
+func (q *qmfAnalysis) analyze(u *[64]float32, out *[32]complex64) {
+	re, im := &q.re, &q.im
+	for m := range 32 {
+		c := q.pre[m] * complex(u[2*m], u[2*m+1])
+		re[m], im[m] = real(c), imag(c)
+	}
+
+	q.fft.inverse(re[:], im[:])
+
+	pos := q.fft.pos
+	for k := range 32 {
+		i, j := pos[k], pos[31-k]
+		c := complex(re[i], im[i])
+		d := complex(re[j], -im[j])
+		out[k] = q.a[k]*(c+d) + q.b[k]*(c-d)
+	}
+}
+
+func (q *qmfSynthesis) synthesize(x []complex64, v []float32) {
+	n := q.bands
+	re, im := q.re[:n], q.im[:n]
+	for k, c := range x[:n] {
+		re[k], im[k] = real(c), imag(c)
+	}
+	for k := range n / 2 {
+		im[k], im[n-1-k] = im[n-1-k], im[k]
+	}
+
+	q.dct.dct4(q.c, re)
+	q.dct.dct4(q.s, im)
+
+	c, s := q.c[:n], q.s[:n]
+	for k := 1; k < n; k += 2 {
+		s[k] = -s[k]
+	}
+
+	v = v[:2*n]
+	for k := range n {
+		v[k] = s[k] - c[k]
+		v[2*n-1-k] = c[k] + s[k]
 	}
 }
 
@@ -426,16 +480,36 @@ func (s *sbrState) decodeEnvelopes() {
 			a = 2
 		}
 		for l := range g.numEnv {
-			for k := range sbrMaxBands {
-				ch.eOrig[l][k] = float32(64 * math.Exp2(float64(ch.eAbs[l][k])/a))
+			n := t.nLow
+			if g.freqRes[l] {
+				n = t.nHigh
+			}
+			for k := range n {
+				ch.eOrig[l][k] = 64 * exp2Half(ch.eAbs[l][k]*int(3-a))
 			}
 		}
 		for l := range g.numNoise {
 			for k := range t.nQ {
-				ch.qOrig[l][k] = float32(math.Exp2(6 - float64(ch.qAbs[l][k])))
+				ch.qOrig[l][k] = exp2Half(2 * (6 - ch.qAbs[l][k]))
 			}
 		}
 	}
+}
+
+var exp2HalfTab = func() (t [1024]float32) {
+	for i := range t {
+		t[i] = float32(math.Exp2(float64(i-512) / 2))
+	}
+
+	return t
+}()
+
+func exp2Half(x int) float32 {
+	if uint(x+512) < uint(len(exp2HalfTab)) {
+		return exp2HalfTab[x+512]
+	}
+
+	return float32(math.Exp2(float64(x) / 2))
 }
 
 func (s *sbrState) dequantCoupled() {
@@ -465,62 +539,82 @@ func (s *sbrState) dequantCoupled() {
 	}
 }
 
+type qmfRing struct {
+	v   [2560]float32
+	pos int
+}
+
+func (r *qmfRing) next(blk, size int) []float32 {
+	r.pos -= blk
+	if r.pos < 0 {
+		r.pos += size
+	}
+
+	return r.v[r.pos : r.pos+size]
+}
+
+func (r *qmfRing) mirror(blk, size int) {
+	copy(r.v[r.pos+size:r.pos+size+blk], r.v[r.pos:r.pos+blk])
+}
+
 func (ch *sbrChannel) analyze(in []float32, slots int) {
 	copy(ch.xLow[:sbrHFGen], ch.xLow[2*slots:2*slots+sbrHFGen])
 
 	var u [64]float32
-	x := &ch.anaX
+	win := qmfWindow[:]
 	for sl := range 2 * slots {
-		copy(x[32:], x[:288])
+		x := ch.anaX.next(32, 320)[:320]
+		src := in[sl*32 : sl*32+32]
 		for n := range 32 {
-			x[31-n] = in[sl*32+n] * 32768
+			x[31-n] = src[n] * 32768
 		}
+		ch.anaX.mirror(32, 320)
 
 		for n := range 64 {
-			var acc float32
-			for j := range 5 {
-				i := n + 64*j
-				acc += x[i] * qmfWindow[2*i]
-			}
-			u[n] = acc
+			u[n] = x[n]*win[2*n] + x[n+64]*win[2*n+128] + x[n+128]*win[2*n+256] + x[n+192]*win[2*n+384] + x[n+256]*win[2*n+512]
 		}
 
 		qmfAna.analyze(&u, &ch.xLow[sbrHFGen+sl])
 	}
 }
 
-func (s *sbrState) synth(v *[1280]float32, x *[64]complex64, out []float32, l int) {
+func (s *sbrState) synth(r *qmfRing, x *[64]complex64, out []float32, l int) {
 	if s.down {
-		synthesizeDown(v, x, out[l*32:])
+		synthesizeDown(r, x, out[l*32:])
 	} else {
-		synthesize(v, x, out[l*64:])
+		synthesize(r, x, out[l*64:])
 	}
 }
 
-func synthesizeDown(v *[1280]float32, x *[64]complex64, out []float32) {
-	w := v[:640]
-	copy(w[64:], w[:576])
-	qmfDown.synthesize(x[:32], w[:64])
+func synthesizeDown(r *qmfRing, x *[64]complex64, out []float32) {
+	v := r.next(64, 640)[:640]
+	qmfDown.synthesize(x[:32], v[:64])
+	r.mirror(64, 640)
 
+	out = out[:32]
 	for k := range 32 {
 		var acc float32
 		for n := range 5 {
-			acc += w[128*n+k]*qmfWindow[2*(64*n+k)] + w[128*n+96+k]*qmfWindow[2*(64*n+32+k)]
+			acc += v[128*n+k]*qmfWindow[2*(64*n+k)] + v[128*n+96+k]*qmfWindow[2*(64*n+32+k)]
 		}
 		out[k] = acc / 32768
 	}
 }
 
-func synthesize(v *[1280]float32, x *[64]complex64, out []float32) {
-	copy(v[128:], v[:1152])
+func synthesize(r *qmfRing, x *[64]complex64, out []float32) {
+	v := r.next(128, 1280)[:1280]
 	qmfSyn.synthesize(x[:], v[:128])
+	r.mirror(128, 1280)
 
+	out = out[:64]
+	w := qmfWindow[:]
 	for k := range 64 {
-		var acc float32
-		for n := range 5 {
-			acc += v[256*n+k]*qmfWindow[128*n+k] + v[256*n+192+k]*qmfWindow[128*n+64+k]
-		}
-		out[k] = acc / 32768
+		acc := v[k]*w[k] + v[192+k]*w[64+k] +
+			v[256+k]*w[128+k] + v[448+k]*w[192+k] +
+			v[512+k]*w[256+k] + v[704+k]*w[320+k] +
+			v[768+k]*w[384+k] + v[960+k]*w[448+k] +
+			v[1024+k]*w[512+k] + v[1216+k]*w[576+k]
+		out[k] = acc * (1.0 / 32768)
 	}
 }
 
@@ -555,15 +649,14 @@ func (s *sbrState) hfGenerate(ch *sbrChannel, f *sbrFrame) {
 	}
 	ch.prevInvf, ch.prevBw = f.invf, bw
 
-	for c := range ch.xHigh {
-		clear(ch.xHigh[c][:])
-	}
-
 	var alpha [32][2]complex64
 	var have [32]bool
 
 	g := &f.grid
 	lo, hi := 2*g.tE[0], 2*g.tE[g.numEnv]
+	for c := lo + sbrHFAdj; c < hi+sbrHFAdj; c++ {
+		clear(ch.xHigh[c][t.kx : t.kx+t.m])
+	}
 
 	k := t.kx
 	for pi, pn := range t.pNum {
@@ -587,37 +680,40 @@ func (s *sbrState) hfGenerate(ch *sbrChannel, f *sbrFrame) {
 }
 
 func predict(xl *[sbrCols][32]complex64, k, lf int) [2]complex64 {
-	var p01, p02, p11, p12, p22 complex128
+	var r01, i01, r02, i02, r11, r12, i12, r22 float64
+	x1r, x1i := float64(real(xl[sbrHFAdj-1][k])), float64(imag(xl[sbrHFAdj-1][k]))
+	x2r, x2i := float64(real(xl[sbrHFAdj-2][k])), float64(imag(xl[sbrHFAdj-2][k]))
 	for n := range lf + 6 {
-		x0 := complex128(xl[n+sbrHFAdj][k])
-		x1 := complex128(xl[n+sbrHFAdj-1][k])
-		x2 := complex128(xl[n+sbrHFAdj-2][k])
-		p01 += x0 * conj(x1)
-		p02 += x0 * conj(x2)
-		p11 += x1 * conj(x1)
-		p12 += x1 * conj(x2)
-		p22 += x2 * conj(x2)
+		c := xl[n+sbrHFAdj][k]
+		x0r, x0i := float64(real(c)), float64(imag(c))
+		r01 += x0r*x1r + x0i*x1i
+		i01 += x0i*x1r - x0r*x1i
+		r02 += x0r*x2r + x0i*x2i
+		i02 += x0i*x2r - x0r*x2i
+		r11 += x1r*x1r + x1i*x1i
+		r12 += x1r*x2r + x1i*x2i
+		i12 += x1i*x2r - x1r*x2i
+		r22 += x2r*x2r + x2i*x2i
+		x2r, x2i = x1r, x1i
+		x1r, x1i = x0r, x0i
 	}
 
-	var a0, a1 complex128
-	d := real(p22)*real(p11) - (real(p12)*real(p12)+imag(p12)*imag(p12))/(1+1e-6)
-	if d != 0 {
-		a1 = (p01*p12 - p02*complex(real(p11), 0)) / complex(d, 0)
+	var a0r, a0i, a1r, a1i float64
+	if d := r22*r11 - (r12*r12+i12*i12)/(1+1e-6); d != 0 {
+		a1r = (r01*r12 - i01*i12 - r02*r11) / d
+		a1i = (r01*i12 + i01*r12 - i02*r11) / d
 	}
-	if real(p11) != 0 {
-		a0 = -(p01 + a1*conj(p12)) / complex(real(p11), 0)
+	if r11 != 0 {
+		a0r = -(r01 + a1r*r12 + a1i*i12) / r11
+		a0i = -(i01 + a1i*r12 - a1r*i12) / r11
 	}
 
-	if abs2(a0) >= 16 || abs2(a1) >= 16 {
+	if a0r*a0r+a0i*a0i >= 16 || a1r*a1r+a1i*a1i >= 16 {
 		return [2]complex64{}
 	}
 
-	return [2]complex64{complex64(a0), complex64(a1)}
+	return [2]complex64{complex(float32(a0r), float32(a0i)), complex(float32(a1r), float32(a1i))}
 }
-
-func conj(c complex128) complex128 { return complex(real(c), -imag(c)) }
-
-func abs2(c complex128) float64 { return real(c)*real(c) + imag(c)*imag(c) }
 
 var sbrLimGain = [4]float32{0.70795, 1, 1.41254, 1e10}
 
@@ -795,7 +891,7 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 	i0, iEnd := 2*g.tE[0], 2*g.tE[le]
 	n := iEnd - i0
 
-	var gTemp, qTemp [sbrCols + 4][sbrMaxBands]float32
+	gTemp, qTemp := &s.gTemp, &s.qTemp
 	for j := range hsl {
 		if ch.haveTail {
 			gTemp[j], qTemp[j] = ch.gTail[j], ch.qTail[j]
@@ -819,8 +915,12 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 		gTemp[c+hsl], qTemp[c+hsl] = gBoost[l], qBoost[l]
 	}
 
-	for c := range ch.y {
-		clear(ch.y[c][:])
+	y := &ch.ys[ch.yi]
+	for c := range i0 + sbrHFAdj {
+		clear(y[c][:])
+	}
+	for c := iEnd + sbrHFAdj; c < sbrCols; c++ {
+		clear(y[c][:])
 	}
 
 	fNoise, fSine := ch.indexNoise, ch.indexSine
@@ -866,7 +966,7 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 				out += complex(sv*real(phi), sv*alt*imag(phi))
 			}
 
-			ch.y[col][k] = out
+			y[col][k] = out
 		}
 	}
 
@@ -911,8 +1011,9 @@ func (s *sbrState) process(c int, in, out, right []float32) {
 			xs[l] = [64]complex64{}
 			copy(xs[l][:32], ch.xLow[l+sbrHFAdj][:])
 		}
-		for c := range ch.yPrev {
-			clear(ch.yPrev[c][:])
+		prev := &ch.ys[1-ch.yi]
+		for c := range prev {
+			clear(prev[c][:])
 		}
 		ch.tELastPrev = s.slots
 	} else {
@@ -927,16 +1028,16 @@ func (s *sbrState) process(c int, in, out, right []float32) {
 			x := &xs[l]
 			*x = [64]complex64{}
 			kxc, mc := t.kx, t.m
-			y := &ch.y[l+sbrHFAdj]
+			y := &ch.ys[ch.yi][l+sbrHFAdj]
 			if l < lTemp {
 				kxc, mc = ch.kxPrev, ch.mPrev
-				y = &ch.yPrev[l+sbrHFAdj+lf]
+				y = &ch.ys[1-ch.yi][l+sbrHFAdj+lf]
 			}
 			copy(x[:min(kxc, 32)], ch.xLow[l+sbrHFAdj][:min(kxc, 32)])
 			copy(x[kxc:min(kxc+mc, 64)], y[kxc:min(kxc+mc, 64)])
 		}
 
-		ch.yPrev = ch.y
+		ch.yi ^= 1
 		ch.tELastPrev = f.grid.tE[f.grid.numEnv]
 		ch.kxPrev, ch.mPrev = t.kx, t.m
 		top = t.kx + t.m

@@ -134,9 +134,8 @@ type psState struct {
 	opdHist [2][psMaxPar]float64
 
 	s, d, l, r [sbrMaxSlots][psMaxHyb]complex64
+	ratio      [sbrMaxSlots][psMaxPar]float32
 	hSlot      [sbrMaxSlots][psMaxPar][4]complex64
-
-	synV [1280]float32
 }
 
 func initPSHuff() {
@@ -171,7 +170,6 @@ var (
 		17.0 / 8, 19.0 / 8, 5.0 / 8, 7.0 / 8, 9.0 / 8, 11.0 / 8, 13.0 / 8, 15.0 / 8, 9.0 / 4, 11.0 / 4, 13.0 / 4, 7.0 / 4,
 		17.0 / 4, 11.0 / 4, 13.0 / 4, 15.0 / 4, 17.0 / 4, 19.0 / 4, 21.0 / 4, 15.0 / 4}
 	psAllpassA = [3]float64{0.65143905753106, 0.56471812200776, 0.48954165955695}
-	psAllpassD = [3]int{3, 4, 5}
 	psQFract   = [3]float64{0.43, 0.75, 0.347}
 )
 
@@ -672,64 +670,98 @@ func (p *psState) hybridAnalysis(x *[sbrMaxSlots + psLookahead][64]complex64, lf
 
 func (p *psState) decorrelate(lf int) {
 	nb, _, nAll, _ := p.consts()
-	bk := p.bk()
+	bk := p.bk()[:nb]
 	np := p.nrPar()
 
+	ratio := &p.ratio
 	for n := range lf {
-		row := &p.s[n]
+		row := p.s[n][:nb]
 
 		var pw [psMaxPar]float32
-		for k := range nb {
-			v := row[k]
+		for k, v := range row {
 			pw[bk[k]] += real(v)*real(v) + imag(v)*imag(v)
 		}
 
-		var ratio [psMaxPar]float32
+		r := &ratio[n]
 		for i := range np {
-			pk := float32(0.76592833836465) * p.peakDecay[i]
-			if pk < pw[i] {
-				pk = pw[i]
-			}
+			pk := max(0.76592833836465*p.peakDecay[i], pw[i])
 			p.peakDecay[i] = pk
 			p.smoothNrg[i] += 0.25 * (pw[i] - p.smoothNrg[i])
 			p.smoothPk[i] += 0.25 * (pk - pw[i] - p.smoothPk[i])
-			ratio[i] = 1
+			r[i] = 1
 			if 1.5*p.smoothPk[i] > p.smoothNrg[i] {
-				ratio[i] = p.smoothNrg[i] / (1.5 * p.smoothPk[i])
+				r[i] = p.smoothNrg[i] / (1.5 * p.smoothPk[i])
 			}
-		}
-
-		out := &p.d[n]
-		for k := range nAll {
-			st := &p.allpass[k]
-			delayed := st.in2[1]
-			st.in2[1] = st.in2[0]
-			st.in2[0] = row[k]
-
-			u := p.phiFract[k] * delayed
-			g := p.gDecay[k]
-			for m := range 3 {
-				a := complex(float32(psAllpassA[m])*g, 0)
-				q := p.qFract[k][m]
-				pos := st.pos[m]
-				wd := st.w[m][pos]
-				wn := u + q*wd*a
-				u = q*wd - wn*a
-				st.w[m][pos] = wn
-				st.pos[m] = (pos + 1) % psAllpassD[m]
-			}
-			out[k] = u * complex(ratio[bk[k]], 0)
-		}
-
-		for k := nAll; k < nb; k++ {
-			l := p.delayLen(k)
-			pos := p.delayPos[k]
-			v := p.delay[k][pos]
-			p.delay[k][pos] = row[k]
-			p.delayPos[k] = (pos + 1) % l
-			out[k] = v * complex(ratio[bk[k]], 0)
 		}
 	}
+
+	for k := range nAll {
+		st := &p.allpass[k]
+		g := p.gDecay[k]
+		phi := p.phiFract[k]
+		q0, q1, q2 := p.qFract[k][0], p.qFract[k][1], p.qFract[k][2]
+		a0 := float32(psAllpassA[0]) * g
+		a1 := float32(psAllpassA[1]) * g
+		a2 := float32(psAllpassA[2]) * g
+		d0, d1 := st.in2[0], st.in2[1]
+		p0, p1, p2 := st.pos[0], st.pos[1], st.pos[2]
+		b := bk[k]
+
+		for n := range lf {
+			x := p.s[n][k]
+			u := phi * d1
+			d1, d0 = d0, x
+
+			qw := q0 * st.w[0][p0]
+			wn := u + scale(qw, a0)
+			u = qw - scale(wn, a0)
+			st.w[0][p0] = wn
+			if p0++; p0 == 3 {
+				p0 = 0
+			}
+
+			qw = q1 * st.w[1][p1]
+			wn = u + scale(qw, a1)
+			u = qw - scale(wn, a1)
+			st.w[1][p1] = wn
+			if p1++; p1 == 4 {
+				p1 = 0
+			}
+
+			qw = q2 * st.w[2][p2]
+			wn = u + scale(qw, a2)
+			u = qw - scale(wn, a2)
+			st.w[2][p2] = wn
+			if p2++; p2 == 5 {
+				p2 = 0
+			}
+
+			p.d[n][k] = scale(u, ratio[n][b])
+		}
+
+		st.in2[0], st.in2[1] = d0, d1
+		st.pos = [3]int{p0, p1, p2}
+	}
+
+	for k := nAll; k < nb; k++ {
+		l := p.delayLen(k)
+		pos := p.delayPos[k]
+		line := &p.delay[k]
+		b := bk[k]
+		for n := range lf {
+			v := line[pos]
+			line[pos] = p.s[n][k]
+			if pos++; pos == l {
+				pos = 0
+			}
+			p.d[n][k] = scale(v, ratio[n][b])
+		}
+		p.delayPos[k] = pos
+	}
+}
+
+func scale(c complex64, a float32) complex64 {
+	return complex(real(c)*a, imag(c)*a)
 }
 
 func psMixRa(c, rho float64) [4]float64 {
@@ -866,18 +898,44 @@ func (p *psState) mix(lf int) {
 	}
 
 	nh, _, _, _ := p.consts()
-	bk := p.bk()
+	bk := p.bk()[:nh]
+
+	flat := true
 	for n := range lf {
+		for b := range nb {
+			for c := range 4 {
+				flat = flat && imag(p.hSlot[n][b][c]) == 0
+			}
+		}
+	}
+
+	for n := range lf {
+		hs := &p.hSlot[n]
+		sr, dr := p.s[n][:nh], p.d[n][:nh]
+		lr, rr := p.l[n][:nh], p.r[n][:nh]
+
+		if flat {
+			for k := range nh {
+				h := &hs[bk[k]]
+				h0, h1, h2, h3 := real(h[0]), real(h[1]), real(h[2]), real(h[3])
+				s, d := sr[k], dr[k]
+				lr[k] = complex(h0*real(s)+h2*real(d), h0*imag(s)+h2*imag(d))
+				rr[k] = complex(h1*real(s)+h3*real(d), h1*imag(s)+h3*imag(d))
+			}
+
+			continue
+		}
+
 		for k := range nh {
-			h := p.hSlot[n][bk[k]]
+			h := hs[bk[k]]
 			if conjBand(p.is34, k) {
 				for c := range h {
 					h[c] = complex(real(h[c]), -imag(h[c]))
 				}
 			}
-			s, d := p.s[n][k], p.d[n][k]
-			p.l[n][k] = h[0]*s + h[2]*d
-			p.r[n][k] = h[1]*s + h[3]*d
+			s, d := sr[k], dr[k]
+			lr[k] = h[0]*s + h[2]*d
+			rr[k] = h[1]*s + h[3]*d
 		}
 	}
 }

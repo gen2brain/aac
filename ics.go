@@ -333,9 +333,7 @@ func readSpectrum(br *bitReader, s *ics) error {
 				continue
 			}
 
-			t := &huffTables[cb]
-			vals := cbValues[cb]
-			unsigned := cb >= 3 && cb != 5 && cb != 6
+			t := &specTables[cb]
 			dim := 2
 			if cb <= 4 {
 				dim = 4
@@ -343,18 +341,23 @@ func readSpectrum(br *bitReader, s *ics) error {
 
 			lo, hi := int(info.swb[b]), int(info.swb[b+1])
 			for w := range info.groupLen[g] {
-				q := s.q[(win+w)*info.winLen:]
+				q := s.q[(win+w)*info.winLen:][:hi]
 				for k := lo; k < hi; k += dim {
-					idx, ok := br.huff(t)
-					if !ok {
+					e := br.spec(t)
+					if e&0x1f == 0 {
 						return ErrInvalid
 					}
 
-					packed := vals[idx]
+					packed := uint32(e >> 32)
+					n := uint(e>>8) & 7
+					signs := br.read(n)
 					for j := range dim {
 						v := int32(int8(packed >> (8 * j)))
-						if unsigned && v != 0 && br.bit() {
-							v = -v
+						if n > 0 && v != 0 {
+							n--
+							if signs>>n&1 != 0 {
+								v = -v
+							}
 						}
 						q[k+j] = v
 					}

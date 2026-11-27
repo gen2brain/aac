@@ -3,7 +3,6 @@ package aac
 
 import (
 	"errors"
-	"math"
 	"slices"
 )
 
@@ -52,24 +51,7 @@ type channel struct {
 	side       int
 }
 
-type cceTarget struct {
-	cpe  bool
-	tag  int
-	l, r bool
-}
-
-type cce struct {
-	indSw   bool
-	domain  int
-	targets []cceTarget
-	info    icsInfo
-	cb      [8][64]uint8
-	gains   [17][8][64]float32
-	spec    [1024]float32
-	time    []float32
-}
-
-var cceScale = [4]float64{1.0905077326652577, 1.189207115002721, math.Sqrt2, 2}
+const pnsSeed = 0x1f2e3d4c
 
 // Decoder decodes AAC access units to PCM.
 type Decoder struct {
@@ -143,7 +125,7 @@ func NewDecoder(c Config) (*Decoder, error) {
 		set:     frameSetFor(c.FrameLength),
 		long:    newIMDCT(2*c.FrameLength, 1.0/(float64(c.FrameLength)*32768)),
 		short:   newIMDCT(c.FrameLength/4, 1.0/(float64(c.FrameLength/8)*32768)),
-		rand:    0x1f2e3d4c,
+		rand:    pnsSeed,
 	}
 
 	if c.pce != nil {
@@ -214,7 +196,6 @@ const (
 	spTBL
 	spTBC
 	spTBR
-	spNone
 )
 
 func pcePositions(p *pce) []int {
@@ -405,6 +386,8 @@ func (d *Decoder) Reset() {
 		d.chans[i].shape = 0
 	}
 	clear(d.sbr)
+	clear(d.cceChan[:])
+	d.rand = pnsSeed
 }
 
 // Decode decodes one access unit (a raw_data_block) and appends its samples to dst, interleaved.
