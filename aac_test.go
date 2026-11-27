@@ -141,6 +141,7 @@ func toS16(v float32) int16 {
 var clipChannels = map[string]int{
 	"fdk_24000": 2, "fdk_32000": 2, "fdk_48000_51": 6, "fdk_48000_71": 8, "fdk_64000": 2, "fdk_96000": 2,
 	"is_44100": 2, "lc_44100": 2, "mono_7350": 1, "mono_8000": 1, "pns_11025": 2, "quad_48000": 4,
+	"he_44100": 2, "he_mono_32000": 1,
 }
 
 func TestDecodeReference(t *testing.T) {
@@ -305,8 +306,14 @@ func TestParseConfig(t *testing.T) {
 
 	b, _ := hex.DecodeString("2b920800")
 	c, _ := ParseConfig(b)
-	if _, err := NewDecoder(c); !errors.Is(err, ErrUnsupported) {
+	if _, err := NewDecoder(c); err != nil {
 		t.Errorf("HE-AAC: %v", err)
+	}
+
+	b, _ = hex.DecodeString("eb8a0800")
+	c, _ = ParseConfig(b)
+	if _, err := NewDecoder(c); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("HE-AAC v2: %v", err)
 	}
 }
 
@@ -389,8 +396,13 @@ func FuzzParseConfig(f *testing.F) {
 		}
 
 		out, err := d.Decode(nil, au)
-		if err == nil && len(out) != d.Config().FrameLength*d.Config().Channels {
-			t.Fatalf("%d samples for %d channels", len(out), d.Config().Channels)
+		c = d.Config()
+		want := c.FrameLength * c.Channels
+		if c.SBR {
+			want = want * c.ExtSampleRate / c.SampleRate
+		}
+		if err == nil && len(out) != want {
+			t.Fatalf("%d samples for %d channels", len(out), c.Channels)
 		}
 	})
 }
@@ -422,4 +434,47 @@ func BenchmarkDecode(b *testing.B) {
 	}
 
 	b.ReportMetric(float64(b.N)*1024/44100/b.Elapsed().Seconds(), "x-realtime")
+}
+
+func TestQMF(t *testing.T) {
+	initQMF()
+	rng := rand.New(rand.NewPCG(5, 6))
+
+	var u [64]float32
+	for i := range u {
+		u[i] = float32(rng.Float64()*2 - 1)
+	}
+	var got [32]complex64
+	qmfAna.analyze(&u, &got)
+	for k := range 32 {
+		var want complex128
+		for n := range 64 {
+			want += complex(float64(u[n]), 0) * 2 * cis(math.Pi/64*(float64(k)+0.5)*(2*float64(n)-0.5))
+		}
+		if d := complex128(got[k]) - want; math.Hypot(real(d), imag(d)) > 1e-4 {
+			t.Fatalf("analysis band %d: %v, want %v", k, got[k], want)
+		}
+	}
+
+	for _, tc := range []struct {
+		q     *qmfBank
+		bands int
+		off   float64
+	}{{qmfSyn, 64, 255}, {qmfDown, 32, 127.5}} {
+		x := make([]complex64, tc.bands)
+		for k := range x {
+			x[k] = complex(float32(rng.Float64()*2-1), float32(rng.Float64()*2-1))
+		}
+		v := make([]float32, 2*tc.bands)
+		tc.q.synthesize(x, v)
+		for n := range v {
+			var want float64
+			for k := range x {
+				want += real(complex128(x[k]) * cis(math.Pi/float64(2*tc.bands)*(float64(k)+0.5)*(2*float64(n)-tc.off)) / 64)
+			}
+			if math.Abs(float64(v[n])-want) > 1e-5 {
+				t.Fatalf("%d-band synthesis sample %d: %g, want %g", tc.bands, n, v[n], want)
+			}
+		}
+	}
 }

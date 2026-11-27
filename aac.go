@@ -41,6 +41,7 @@ type channel struct {
 	spec    [1024]float32
 	overlap [1024]float32
 	out     [1024]float32
+	sbrOut  [2048]float32
 	shape   int
 
 	info       icsInfo
@@ -87,6 +88,10 @@ type Decoder struct {
 	ncce    int
 	cceChan [16]*channel
 
+	sbrOn   bool
+	sbrDown bool
+	sbr     []*sbrState
+
 	frame int
 	set   *frameSet
 	long  *imdct
@@ -114,7 +119,9 @@ func NewDecoder(c Config) (*Decoder, error) {
 	switch {
 	case c.ObjectType != aotLC:
 		return nil, ErrUnsupported
-	case c.SBR || c.PS:
+	case c.PS:
+		return nil, ErrUnsupported
+	case c.SBR && c.ExtSampleRate != 2*c.SampleRate && c.ExtSampleRate != c.SampleRate:
 		return nil, ErrUnsupported
 	case c.FrameLength != 1024 && c.FrameLength != 960:
 		return nil, ErrUnsupported
@@ -143,6 +150,9 @@ func NewDecoder(c Config) (*Decoder, error) {
 		d.setSlots(defaultSlots[c.ChannelConfig], c.Channels)
 	}
 
+	d.sbrOn = c.SBR
+	d.sbrDown = c.SBR && c.ExtSampleRate == c.SampleRate
+
 	return d, nil
 }
 
@@ -152,6 +162,7 @@ func (d *Decoder) Config() Config { return d.cfg }
 func (d *Decoder) setSlots(s []slot, channels int) {
 	d.slots = s
 	d.used = make([]bool, len(s))
+	d.sbr = make([]*sbrState, len(s))
 	if len(d.chans) != channels {
 		d.chans = make([]channel, channels)
 		d.done = make([]bool, channels)
@@ -368,6 +379,7 @@ func (d *Decoder) Reset() {
 		clear(d.chans[i].overlap[:])
 		d.chans[i].shape = 0
 	}
+	clear(d.sbr)
 }
 
 // Decode decodes one access unit (a raw_data_block) and appends its samples to dst, interleaved.
@@ -416,12 +428,23 @@ func (d *Decoder) DecodeADTS(dst []float32, frame []byte) ([]float32, error) {
 
 func (d *Decoder) output(dst []float32) []float32 {
 	nch := len(d.chans)
+	frame := d.frame
+	if d.sbrOn && !d.sbrDown {
+		frame *= 2
+	}
+
 	n := len(dst)
-	dst = slices.Grow(dst, d.frame*nch)[:n+d.frame*nch]
+	dst = slices.Grow(dst, frame*nch)[:n+frame*nch]
 	out := dst[n:]
 
 	for c := range d.chans {
-		for i, v := range d.chans[c].out[:d.frame] {
+		var src []float32
+		if d.sbrOn {
+			src = d.chans[c].sbrOut[:frame]
+		} else {
+			src = d.chans[c].out[:frame]
+		}
+		for i, v := range src {
 			out[i*nch+c] = v
 		}
 	}
@@ -434,8 +457,13 @@ func (d *Decoder) decodeBlock(br *bitReader) error {
 	clear(d.used)
 	clear(d.done)
 	d.ncce = 0
+	for _, s := range d.sbr {
+		if s != nil {
+			s.valid = false
+		}
+	}
 
-	prev := -1
+	prev, prevSlot := -1, -1
 	for {
 		id := int(br.read(3))
 		if br.overrun() {
@@ -452,6 +480,7 @@ func (d *Decoder) decodeBlock(br *bitReader) error {
 			if err := d.decodeSCE(br, d.slots[i].ch[0], id, tag); err != nil {
 				return err
 			}
+			prevSlot = i
 
 		case elemCPE:
 			tag := int(br.read(4))
@@ -462,6 +491,7 @@ func (d *Decoder) decodeBlock(br *bitReader) error {
 			if err := d.decodeCPE(br, d.slots[i].ch, tag); err != nil {
 				return err
 			}
+			prevSlot = i
 
 		case elemCCE:
 			if err := d.decodeCCE(br); err != nil {
@@ -497,10 +527,14 @@ func (d *Decoder) decodeBlock(br *bitReader) error {
 				n += int(br.read(8)) - 1
 			}
 			if n > 0 {
-				if t := br.peek(4); (t == extSBR || t == extSBRCRC) && prev >= 0 {
-					return ErrUnsupported
+				end := br.pos() + 8*n
+				if t := br.peek(4); (t == extSBR || t == extSBRCRC) && prev >= 0 && prev != elemCCE {
+					br.read(4)
+					if err := d.decodeSBR(br, prevSlot, prev, t == extSBRCRC, end); err != nil {
+						return err
+					}
 				}
-				br.skipBits(8 * n)
+				br.skipBits(end - br.pos())
 			}
 
 		case elemEND:
@@ -519,6 +553,10 @@ func (d *Decoder) decodeBlock(br *bitReader) error {
 				if err := d.finish(&d.chans[c]); err != nil {
 					return err
 				}
+			}
+
+			if d.sbrOn {
+				d.applySBR()
 			}
 
 			return nil
@@ -651,4 +689,62 @@ func (d *Decoder) finish(ch *channel) error {
 	d.filterbank(&ch.info, ch)
 
 	return d.couple(ch, 2)
+}
+
+func (d *Decoder) sbrState(slot int) *sbrState {
+	if d.sbr[slot] == nil {
+		d.sbr[slot] = newSBRState(2*d.cfg.SampleRate, d.frame)
+		d.sbr[slot].down = d.sbrDown
+	}
+
+	return d.sbr[slot]
+}
+
+func (d *Decoder) decodeSBR(br *bitReader, slot, kind int, crc bool, end int) error {
+	if kind == elemLFE {
+		return nil
+	}
+
+	if !d.sbrOn {
+		d.sbrOn = true
+		d.cfg.SBR = true
+		d.cfg.ExtSampleRate = 2 * d.cfg.SampleRate
+	}
+
+	s := d.sbrState(slot)
+	if err := s.parse(br, kind, crc, end); err != nil {
+		s.valid = false
+		return err
+	}
+
+	if s.psBits > 0 {
+		return ErrUnsupported
+	}
+
+	return nil
+}
+
+func (d *Decoder) applySBR() {
+	for i, sl := range d.slots {
+		s := d.sbrState(i)
+		n := 1
+		if sl.kind == elemCPE {
+			n = 2
+		}
+
+		if s.valid {
+			if s.nch != n {
+				s.valid = false
+			} else {
+				s.decodeEnvelopes()
+			}
+		}
+
+		for c := range n {
+			ch := &d.chans[sl.ch[c]]
+			s.process(c, ch.out[:d.frame], ch.sbrOut[:2*d.frame])
+		}
+
+		s.reset = false
+	}
 }
