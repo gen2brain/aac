@@ -1,0 +1,143 @@
+package aac
+
+import (
+	"math"
+	"sync"
+)
+
+var sampleRates = [13]int{96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350}
+
+var tnsMaxBandsLong = [13]int{31, 31, 34, 40, 42, 51, 46, 46, 42, 42, 42, 39, 39}
+
+var tnsMaxBandsShort = [13]int{9, 9, 10, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14}
+
+func rateIndex(rate int) int {
+	switch {
+	case rate >= 92017:
+		return 0
+	case rate >= 75132:
+		return 1
+	case rate >= 55426:
+		return 2
+	case rate >= 46009:
+		return 3
+	case rate >= 37566:
+		return 4
+	case rate >= 27713:
+		return 5
+	case rate >= 23004:
+		return 6
+	case rate >= 18783:
+		return 7
+	case rate >= 13856:
+		return 8
+	case rate >= 11502:
+		return 9
+	case rate >= 9391:
+		return 10
+	}
+
+	return 11
+}
+
+var (
+	tablesOnce sync.Once
+	invQuant   [8192 + 16]float32
+	pow2SF     [256]float32
+	frameSets  [2]frameSet
+)
+
+type frameSet struct {
+	long     [2][]float32
+	short    [2][]float32
+	swbLong  [13][]uint16
+	swbShort [13][]uint16
+}
+
+func frameSetFor(frame int) *frameSet {
+	if frame == 960 {
+		return &frameSets[1]
+	}
+
+	return &frameSets[0]
+}
+
+func truncateSWB(t []uint16, end uint16) []uint16 {
+	var o []uint16
+	for _, v := range t {
+		if v >= end {
+			break
+		}
+		o = append(o, v)
+	}
+
+	return append(o, end)
+}
+
+func initTables() {
+	tablesOnce.Do(func() {
+		for i := range invQuant {
+			invQuant[i] = float32(math.Pow(float64(i), 4.0/3.0))
+		}
+
+		for i := range pow2SF {
+			pow2SF[i] = float32(math.Exp2(float64(i-100) / 4))
+		}
+
+		for i, frame := range []int{1024, 960} {
+			fs := &frameSets[i]
+			for shape := range 2 {
+				fs.long[shape] = make([]float32, frame)
+				fs.short[shape] = make([]float32, frame/8)
+			}
+			sineWindow(fs.long[0])
+			sineWindow(fs.short[0])
+			kbdWindow(fs.long[1], 4)
+			kbdWindow(fs.short[1], 6)
+
+			for r := range swbOffsetLong {
+				fs.swbLong[r] = truncateSWB(swbOffsetLong[r], uint16(frame))
+				fs.swbShort[r] = truncateSWB(swbOffsetShort[r], uint16(frame/8))
+			}
+		}
+	})
+}
+
+func sineWindow(w []float32) {
+	n := 2 * len(w)
+	for i := range w {
+		w[i] = float32(math.Sin(math.Pi / float64(n) * (float64(i) + 0.5)))
+	}
+}
+
+func besselI0(x float64) float64 {
+	sum, term := 1.0, 1.0
+	for k := 1; k < 64; k++ {
+		term *= (x / 2 / float64(k)) * (x / 2 / float64(k))
+		sum += term
+		if term < sum*1e-17 {
+			break
+		}
+	}
+
+	return sum
+}
+
+func kbdWindow(w []float32, alpha float64) {
+	half := len(w)
+	n := 2 * half
+	k := make([]float64, half+1)
+
+	var total float64
+	for i := 0; i <= half; i++ {
+		r := (float64(i) - float64(n)/4) / (float64(n) / 4)
+		k[i] = besselI0(math.Pi * alpha * math.Sqrt(1-r*r))
+		total += k[i]
+	}
+
+	var sum float64
+	for i := range half {
+		sum += k[i]
+		w[i] = float32(math.Sqrt(sum / total))
+	}
+}

@@ -1,0 +1,425 @@
+package aac
+
+import (
+	"bytes"
+	"compress/gzip"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"io"
+	"math"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestIMDCT(t *testing.T) {
+	for _, n := range []int{240, 256, 1920, 2048} {
+		m := n / 2
+		tr := newIMDCT(n, 1.0/float64(m))
+
+		rng := rand.New(rand.NewPCG(1, uint64(n)))
+		in := make([]float32, m)
+		for i := range in {
+			in[i] = float32(rng.Float64()*2 - 1)
+		}
+
+		got := make([]float32, n)
+		tr.transform(got, in)
+
+		var maxErr float64
+		for i := range n {
+			var sum float64
+			for k := range m {
+				sum += float64(in[k]) * math.Cos(2*math.Pi/float64(n)*(float64(i)+float64(m+1)/2)*(float64(k)+0.5))
+			}
+			sum *= 2 / float64(n)
+			maxErr = max(maxErr, math.Abs(sum-float64(got[i])))
+		}
+
+		if maxErr > 1e-5 {
+			t.Errorf("n=%d: max error %g", n, maxErr)
+		}
+	}
+}
+
+func TestTables(t *testing.T) {
+	sizes := [12]int{121, 81, 81, 81, 81, 81, 81, 64, 64, 169, 169, 289}
+	for i, cb := range codebooks {
+		if len(cb.lens) != sizes[i] || len(cb.codes) != sizes[i] {
+			t.Errorf("codebook %d: %d entries", i, len(cb.lens))
+		}
+	}
+
+	bands := [13][2]int{{41, 12}, {41, 12}, {47, 12}, {49, 14}, {49, 14}, {51, 14}, {47, 15}, {47, 15}, {43, 15}, {43, 15}, {43, 15}, {40, 15}, {40, 15}}
+	for i, b := range bands {
+		if len(swbOffsetLong[i])-1 != b[0] || len(swbOffsetShort[i])-1 != b[1] {
+			t.Errorf("rate %d: %d/%d bands", sampleRates[i], len(swbOffsetLong[i])-1, len(swbOffsetShort[i])-1)
+		}
+	}
+
+	initTables()
+	var wins [][]float32
+	for _, fs := range frameSets {
+		wins = append(wins, fs.long[0], fs.long[1], fs.short[0], fs.short[1])
+	}
+	for _, w := range wins {
+		n := len(w)
+		for i := range n {
+			if s := w[i]*w[i] + w[n-1-i]*w[n-1-i]; math.Abs(float64(s)-1) > 1e-6 {
+				t.Fatalf("window %d not power complementary at %d: %g", n, i, s)
+			}
+		}
+	}
+
+	if math.Abs(float64(frameSets[0].long[1][0])-0.00029256153483765) > 1e-9 || math.Abs(float64(frameSets[0].short[1][0])-4.3795704094127e-05) > 1e-9 {
+		t.Errorf("KBD windows: %g %g", frameSets[0].long[1][0], frameSets[0].short[1][0])
+	}
+}
+
+func decodeADTS(t testing.TB, data []byte) ([]float32, Config, error) {
+	var dec *Decoder
+	var pcm []float32
+
+	for len(data) > 0 {
+		h, err := ParseADTS(data)
+		if err != nil {
+			return pcm, Config{}, err
+		}
+
+		if dec == nil {
+			if dec, err = NewDecoder(h.Config); err != nil {
+				return pcm, Config{}, err
+			}
+		}
+
+		if pcm, err = dec.DecodeADTS(pcm, data[:min(h.FrameLength, len(data))]); err != nil {
+			return pcm, dec.Config(), err
+		}
+
+		data = data[min(h.FrameLength, len(data)):]
+	}
+
+	if dec == nil {
+		return nil, Config{}, ErrInvalid
+	}
+
+	return pcm, dec.Config(), nil
+}
+
+func readRef(t *testing.T, path string) []int16 {
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+
+	z, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := io.ReadAll(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ref := make([]int16, len(b)/2)
+	for i := range ref {
+		ref[i] = int16(binary.LittleEndian.Uint16(b[2*i:]))
+	}
+
+	return ref
+}
+
+func toS16(v float32) int16 {
+	return int16(max(-32768, min(32767, math.RoundToEven(float64(v)*32768))))
+}
+
+var clipChannels = map[string]int{
+	"fdk_24000": 2, "fdk_32000": 2, "fdk_48000_51": 6, "fdk_48000_71": 8, "fdk_64000": 2, "fdk_96000": 2,
+	"is_44100": 2, "lc_44100": 2, "mono_7350": 1, "mono_8000": 1, "pns_11025": 2, "quad_48000": 4,
+}
+
+func TestDecodeReference(t *testing.T) {
+	files, _ := filepath.Glob("testdata/*.aac")
+	if len(files) != len(clipChannels) {
+		t.Fatalf("%d clips in testdata, want %d", len(files), len(clipChannels))
+	}
+
+	for _, file := range files {
+		name := strings.TrimSuffix(filepath.Base(file), ".aac")
+		t.Run(name, func(t *testing.T) {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			pcm, cfg, err := decodeADTS(t, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ref := readRef(t, strings.TrimSuffix(file, ".aac")+".s16.gz")
+			if len(pcm) != len(ref) {
+				t.Fatalf("%d samples, want %d", len(pcm), len(ref))
+			}
+
+			nch := cfg.Channels
+			if nch != clipChannels[name] {
+				t.Fatalf("%d channels, want %d", nch, clipChannels[name])
+			}
+
+			if strings.HasPrefix(name, "pns") {
+				checkEnergy(t, pcm, ref, nch)
+				return
+			}
+
+			bad := 0
+			for i, v := range pcm {
+				if d := int(toS16(v)) - int(ref[i]); d < -1 || d > 1 {
+					if bad == 0 {
+						t.Errorf("sample %d (channel %d): %d, want %d", i/nch, i%nch, toS16(v), ref[i])
+					}
+					bad++
+				}
+			}
+			if bad > 0 {
+				t.Errorf("%d of %d samples off by more than one", bad, len(pcm))
+			}
+		})
+	}
+}
+
+func checkEnergy(t *testing.T, pcm []float32, ref []int16, nch int) {
+	const block = 256
+	for c := range nch {
+		for s := 0; s+block*nch <= len(pcm); s += block * nch {
+			var got, want float64
+			for i := s + c; i < s+block*nch; i += nch {
+				got += float64(pcm[i]) * float64(pcm[i]) * 32768 * 32768
+				want += float64(ref[i]) * float64(ref[i])
+			}
+			if want < 1e4 {
+				continue
+			}
+			if db := 10 * math.Log10(got/want); math.Abs(db) > 1 {
+				t.Errorf("channel %d at %d: energy off by %.2f dB", c, s/nch, db)
+			}
+		}
+	}
+}
+
+func TestADTSCRC(t *testing.T) {
+	data, err := os.ReadFile("testdata/lc_44100.aac")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want, _, err := decodeADTS(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var crc []byte
+	for len(data) > 0 {
+		h, err := ParseADTS(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		hdr := append([]byte(nil), data[:7]...)
+		hdr[1] &^= 1
+		n := h.FrameLength + 2
+		hdr[3] = hdr[3]&^3 | byte(n>>11)
+		hdr[4] = byte(n >> 3)
+		hdr[5] = hdr[5]&0x1f | byte(n&7)<<5
+
+		crc = append(crc, hdr...)
+		crc = append(crc, 0xde, 0xad)
+		crc = append(crc, data[7:h.FrameLength]...)
+		data = data[h.FrameLength:]
+	}
+
+	h, _ := ParseADTS(crc)
+	if !h.CRC || h.HeaderLength != 9 {
+		t.Fatalf("header %+v", h)
+	}
+
+	got, _, err := decodeADTS(t, crc)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(got) != len(want) {
+		t.Fatalf("%d samples, want %d", len(got), len(want))
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			t.Fatalf("sample %d differs", i)
+		}
+	}
+}
+
+func TestParseConfig(t *testing.T) {
+	tests := []struct {
+		asc      string
+		aot      int
+		rate     int
+		ext      int
+		channels int
+		sbr, ps  bool
+	}{
+		{"1210", 2, 44100, 0, 2, false, false},
+		{"121056e500", 2, 44100, 0, 2, false, false},
+		{"139056e5a0", 2, 22050, 44100, 2, true, false},
+		{"2b920800", 2, 22050, 44100, 2, true, false},
+		{"eb8a0800", 2, 22050, 44100, 1, true, true},
+		{"138856e5a54880", 2, 22050, 44100, 1, true, true},
+		{"12000504040021100d4c61766336332e32342e31303056e500", 2, 44100, 0, 4, false, false},
+		{"1188", 2, 48000, 0, 1, false, false},
+		{"1780562208", 2, 44100, 0, 1, false, false},
+	}
+
+	for _, tt := range tests {
+		b, _ := hex.DecodeString(tt.asc)
+		c, err := ParseConfig(b)
+		if err != nil {
+			t.Errorf("%s: %v", tt.asc, err)
+			continue
+		}
+
+		if c.ObjectType != tt.aot || c.SampleRate != tt.rate || c.ExtSampleRate != tt.ext || c.Channels != tt.channels || c.SBR != tt.sbr || c.PS != tt.ps {
+			t.Errorf("%s: %+v", tt.asc, c)
+		}
+	}
+
+	for _, asc := range []string{"", "12", "1780", "1278", "6a10"} {
+		b, _ := hex.DecodeString(asc)
+		if _, err := ParseConfig(b); err == nil {
+			t.Errorf("%q: no error", asc)
+		}
+	}
+
+	b, _ := hex.DecodeString("2b920800")
+	c, _ := ParseConfig(b)
+	if _, err := NewDecoder(c); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("HE-AAC: %v", err)
+	}
+}
+
+func TestPCEOrder(t *testing.T) {
+	b, _ := hex.DecodeString("12000504040021100d4c61766336332e32342e31303056e500")
+	c, err := ParseConfig(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := NewDecoder(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []slot{{kind: elemCPE, tag: 0, ch: [2]int{0, 1}}, {kind: elemCPE, tag: 1, ch: [2]int{2, 3}}}
+	if len(d.slots) != len(want) {
+		t.Fatalf("slots %v", d.slots)
+	}
+	for i := range want {
+		if d.slots[i] != want[i] {
+			t.Errorf("slot %d: %v, want %v", i, d.slots[i], want[i])
+		}
+	}
+}
+
+func TestCorrupt(t *testing.T) {
+	files, _ := filepath.Glob("testdata/*.aac")
+	rng := rand.New(rand.NewPCG(3, 4))
+
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for range 200 {
+			b := bytes.Clone(data)
+			for range 1 + rng.IntN(8) {
+				i := rng.IntN(len(b))
+				b[i] ^= byte(1 << rng.IntN(8))
+			}
+			decodeADTS(t, b)
+
+			decodeADTS(t, data[:rng.IntN(len(data))])
+		}
+	}
+}
+
+func FuzzDecodeADTS(f *testing.F) {
+	files, _ := filepath.Glob("testdata/*.aac")
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(data[:min(len(data), 2048)])
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		decodeADTS(t, data)
+	})
+}
+
+func FuzzParseConfig(f *testing.F) {
+	for _, s := range []string{"1210", "139056e5a0", "eb8a0800", "12000504040021100d4c61766336332e32342e31303056e500"} {
+		b, _ := hex.DecodeString(s)
+		f.Add(b, []byte{0x21, 0x10, 0x04, 0x60, 0x8c, 0x1c})
+	}
+
+	f.Fuzz(func(t *testing.T, asc, au []byte) {
+		c, err := ParseConfig(asc)
+		if err != nil {
+			return
+		}
+
+		d, err := NewDecoder(c)
+		if err != nil {
+			return
+		}
+
+		out, err := d.Decode(nil, au)
+		if err == nil && len(out) != d.Config().FrameLength*d.Config().Channels {
+			t.Fatalf("%d samples for %d channels", len(out), d.Config().Channels)
+		}
+	})
+}
+
+func BenchmarkDecode(b *testing.B) {
+	data, err := os.ReadFile("testdata/lc_44100.aac")
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	h, _ := ParseADTS(data)
+	d, _ := NewDecoder(h.Config)
+
+	var frames [][]byte
+	for len(data) > 0 {
+		h, _ := ParseADTS(data)
+		frames = append(frames, data[:h.FrameLength])
+		data = data[h.FrameLength:]
+	}
+
+	pcm := make([]float32, 0, 2048)
+	b.ResetTimer()
+
+	for i := range b.N {
+		var err error
+		if pcm, err = d.DecodeADTS(pcm[:0], frames[i%len(frames)]); err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	b.ReportMetric(float64(b.N)*1024/44100/b.Elapsed().Seconds(), "x-realtime")
+}
