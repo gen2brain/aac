@@ -39,6 +39,23 @@ data blocks. It passes the ISO/IEC 14496-26 AAC-LC conformance streams.
 
 Mono HE-AAC streams decode to two channels, since parametric stereo may start at any frame.
 
+### Performance
+
+Assembly kernels cover amd64 (AVX2), arm64 (NEON, Go 1.27 and later) and riscv64 (RVV, with
+`GORISCV64=rva23u64`). The `noasm` build tag selects pure Go.
+
+Decoding speed on one core, in multiples of realtime:
+
+| Machine                         | LC stereo | LC 5.1 | HE-AAC | HE-AAC v2 |
+|---------------------------------|----------:|-------:|-------:|----------:|
+| Intel i5-7300U, AVX2            |      1989 |    636 |    821 |       703 |
+| Intel i5-7300U, pure Go         |       859 |    278 |    263 |       242 |
+| Intel i5-7300U, FFmpeg 9.1      |      1348 |    756 |    912 |       722 |
+| Raspberry Pi 5, NEON            |      1233 |    382 |    444 |       376 |
+| Raspberry Pi 5, FFmpeg 7.1      |      1051 |    425 |    398 |       373 |
+| Banana Pi BPI-F3, RVV           |       215 |     67 |     85 |        69 |
+| Banana Pi BPI-F3, FFmpeg 6.1    |        83 |     39 |     34 |        33 |
+
 ### Credits
 
 The Huffman codebooks and scalefactor band tables are generated from the data files of
