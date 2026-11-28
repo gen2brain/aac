@@ -115,15 +115,22 @@ func initHuff() {
 				}
 
 				packed := vals[e>>8]
-				var nz uint64
+				var nz, sh uint64
 				if !signed {
 					for d := range dim {
 						if int8(packed>>(8*d)) != 0 {
 							nz++
 						}
 					}
+					r := uint64(0)
+					for d := range dim {
+						if int8(packed>>(8*d)) != 0 {
+							sh |= (nz - 1 - r) << (2 * d)
+							r++
+						}
+					}
 				}
-				st.table[i] = uint64(packed)<<32 | nz<<8 | uint64(e&0x1f)
+				st.table[i] = uint64(packed)<<32 | sh<<16 | nz<<8 | uint64(e&0x1f)
 			}
 			specTables[cb] = st
 		}

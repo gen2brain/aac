@@ -445,15 +445,24 @@ func (d *Decoder) output(dst []float32) []float32 {
 	dst = slices.Grow(dst, frame*nch)[:n+frame*nch]
 	out := dst[n:]
 
-	for c := range d.chans {
-		var src []float32
+	src := func(c int) []float32 {
 		if d.sbrOn {
-			src = d.chans[c].sbrOut[:frame]
-		} else {
-			src = d.chans[c].out[:frame]
+			return d.chans[c].sbrOut[:frame]
 		}
-		for i, v := range src {
-			out[i*nch+c] = v
+
+		return d.chans[c].out[:frame]
+	}
+
+	switch nch {
+	case 1:
+		copy(out, src(0))
+	case 2:
+		interleave2(out, src(0), src(1))
+	default:
+		for c := range nch {
+			for i, v := range src(c) {
+				out[i*nch+c] = v
+			}
 		}
 	}
 
@@ -767,5 +776,13 @@ func (d *Decoder) applySBR() {
 		}
 
 		s.reset = false
+	}
+}
+
+func interleave2Go(dst, a, b []float32) {
+	n := len(a)
+	dst, b = dst[:2*n], b[:n]
+	for i, v := range a {
+		dst[2*i], dst[2*i+1] = v, b[i]
 	}
 }

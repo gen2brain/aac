@@ -982,3 +982,19 @@ func TestWindowKernels(t *testing.T) {
 		}
 	}
 }
+
+func TestInterleaveKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(31, 32))
+	for n := 1; n <= 2048; n++ {
+		a, b := make([]float32, n), make([]float32, n)
+		for i := range a {
+			a[i], b[i] = float32(rng.Float64()), float32(rng.Float64())
+		}
+		got, want := make([]float32, 2*n), make([]float32, 2*n)
+		interleave2(got, a, b)
+		interleave2Go(want, a, b)
+		if !slices.Equal(got, want) {
+			t.Fatalf("n=%d: interleave differs", n)
+		}
+	}
+}

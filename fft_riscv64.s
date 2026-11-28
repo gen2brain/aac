@@ -1061,3 +1061,24 @@ winSubRev:
 	SUB     X15, X14
 	BNEZ    X14, winSubRev
 	RET
+
+// func interleave2RVV(dst, a, b *float32, n int)
+TEXT ·interleave2RVV(SB), NOSPLIT, $0-32
+	MOV dst+0(FP), X10
+	MOV a+8(FP), X11
+	MOV b+16(FP), X12
+	MOV n+24(FP), X13
+
+ilv2:
+	VSETVLI    X13, E32, M1, TA, MA, X14
+	VLE32V     (X11), V0
+	VLE32V     (X12), V1
+	VSSEG2E32V V0, (X10)
+	SLLI       $2, X14, X5
+	ADD        X5, X11
+	ADD        X5, X12
+	ADD        X5, X10
+	ADD        X5, X10
+	SUB        X14, X13
+	BNEZ       X13, ilv2
+	RET

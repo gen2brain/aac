@@ -321,9 +321,15 @@ func readTNS(br *bitReader, s *ics) {
 	}
 }
 
+func specSign(packed uint32, signs int32, sh uint32) int32 {
+	v := int32(int8(packed))
+	m := -(signs >> (sh & 3) & 1)
+
+	return v ^ m - m
+}
+
 func readSpectrum(br *bitReader, s *ics) error {
 	info := &s.info
-	clear(s.q[:])
 
 	win := 0
 	for g := range info.numGroups {
@@ -342,25 +348,34 @@ func readSpectrum(br *bitReader, s *ics) error {
 			lo, hi := int(info.swb[b]), int(info.swb[b+1])
 			for w := range info.groupLen[g] {
 				q := s.q[(win+w)*info.winLen:][:hi]
-				for k := lo; k < hi; k += dim {
+				if dim == 4 {
+					for k := lo; k+4 <= hi; k += 4 {
+						e := br.spec(t)
+						if e&0x1f == 0 {
+							return ErrInvalid
+						}
+						signs := int32(br.read(uint(e>>8) & 7))
+						packed, sh := uint32(e>>32), uint32(e>>16)
+						d := (*[4]int32)(q[k : k+4])
+						d[0] = specSign(packed, signs, sh)
+						d[1] = specSign(packed>>8, signs, sh>>2)
+						d[2] = specSign(packed>>16, signs, sh>>4)
+						d[3] = specSign(packed>>24, signs, sh>>6)
+					}
+
+					continue
+				}
+
+				for k := lo; k+2 <= hi; k += 2 {
 					e := br.spec(t)
 					if e&0x1f == 0 {
 						return ErrInvalid
 					}
-
-					packed := uint32(e >> 32)
-					n := uint(e>>8) & 7
-					signs := br.read(n)
-					for j := range dim {
-						v := int32(int8(packed >> (8 * j)))
-						if n > 0 && v != 0 {
-							n--
-							if signs>>n&1 != 0 {
-								v = -v
-							}
-						}
-						q[k+j] = v
-					}
+					signs := int32(br.read(uint(e>>8) & 7))
+					packed, sh := uint32(e>>32), uint32(e>>16)
+					d := (*[2]int32)(q[k : k+2])
+					d[0] = specSign(packed, signs, sh)
+					d[1] = specSign(packed>>8, signs, sh>>2)
 
 					if cb == escHCB {
 						for j := range 2 {

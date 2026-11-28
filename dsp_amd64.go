@@ -67,6 +67,9 @@ func winSubAVX2(d, a, s, w *float32, n int)
 func winSubRevAVX2(d, a, s, w *float32, n int)
 
 //go:noescape
+func interleave2AVX2(dst, a, b *float32, n int)
+
+//go:noescape
 func dct4PreAVX2(re, im, in, tr, ti *float32, m int)
 
 //go:noescape
@@ -181,6 +184,16 @@ func dspInit() {
 		}
 		if n < len(l) {
 			psMixRowGo(l[n:], r[n:], s[n:], d[n:], hf[n:], hd[n:], t)
+		}
+	}
+
+	interleave2 = func(dst, a, b []float32) {
+		n := len(a) &^ 7
+		if n > 0 {
+			interleave2AVX2(&dst[:2*n][0], &a[0], &b[:n][0], n)
+		}
+		if n < len(a) {
+			interleave2Go(dst[2*n:], a[n:], b[n:])
 		}
 	}
 

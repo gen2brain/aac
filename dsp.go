@@ -9,6 +9,8 @@ var (
 	winSub    = winSubGo
 	winSubRev = winSubRevGo
 
+	interleave2 = interleave2Go
+
 	qmfAnaWindow = qmfAnaWindowGo
 	qmfSynWindow = qmfSynWindowGo
 	qmfAnaPre    = qmfAnaPreGo

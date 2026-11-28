@@ -952,3 +952,19 @@ winSubRev:
 	SUBS   $1, R4
 	BNE    winSubRev
 	RET
+
+// func interleave2NEON(dst, a, b *float32, n int)
+TEXT ·interleave2NEON(SB), NOSPLIT, $0-32
+	MOVD dst+0(FP), R0
+	MOVD a+8(FP), R1
+	MOVD b+16(FP), R2
+	MOVD n+24(FP), R3
+	LSR  $2, R3
+
+ilv2:
+	VLD1.P 16(R1), [V0.S4]
+	VLD1.P 16(R2), [V1.S4]
+	VST2.P [V0.S4, V1.S4], 32(R0)
+	SUBS   $1, R3
+	BNE    ilv2
+	RET
