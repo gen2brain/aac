@@ -44,6 +44,12 @@ func qmfAnaPreNEON(re, im, u, tw *float32)
 //go:noescape
 func qmfAnaPostNEON(out *complex64, or, oi, tw *float32)
 
+//go:noescape
+func qmfSynPreNEON(re, im *float32, x *complex64)
+
+//go:noescape
+func qmfSynPostNEON(v, c, s *float32)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		switch {
@@ -144,5 +150,13 @@ func dspInit() {
 
 	qmfAnaPost = func(out *[32]complex64, or, oi *[32]float32, tw *[6][32]float32) {
 		qmfAnaPostNEON(&out[0], &or[0], &oi[0], &tw[0][0])
+	}
+
+	qmfSynPre = func(re, im *[64]float32, x *[64]complex64) {
+		qmfSynPreNEON(&re[0], &im[0], &x[0])
+	}
+
+	qmfSynPost = func(v *[128]float32, c, s *[64]float32) {
+		qmfSynPostNEON(&v[0], &c[0], &s[0])
 	}
 }

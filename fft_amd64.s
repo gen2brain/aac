@@ -989,3 +989,73 @@ anapost:
 
 	VZEROUPPER
 	RET
+
+DATA altSign<>+0(SB)/4, $0
+DATA altSign<>+4(SB)/4, $0x80000000
+DATA altSign<>+8(SB)/4, $0
+DATA altSign<>+12(SB)/4, $0x80000000
+DATA altSign<>+16(SB)/4, $0
+DATA altSign<>+20(SB)/4, $0x80000000
+DATA altSign<>+24(SB)/4, $0
+DATA altSign<>+28(SB)/4, $0x80000000
+GLOBL altSign<>(SB), RODATA|NOPTR, $32
+
+// func qmfSynPreAVX2(re, im *float32, x *complex64)
+TEXT ·qmfSynPreAVX2(SB), NOSPLIT, $0-24
+	MOVQ    re+0(FP), DI
+	MOVQ    im+8(FP), BX
+	MOVQ    x+16(FP), SI
+	LEAQ    448(SI), R10
+	VMOVDQU reverse8<>(SB), Y15
+	MOVQ    $8, CX
+
+synpre:
+	VMOVUPS (SI), Y0
+	VMOVUPS 32(SI), Y1
+	VSHUFPS $0x88, Y1, Y0, Y2
+	VPERMPD $0xd8, Y2, Y2
+	VMOVUPS Y2, (DI)
+	VMOVUPS (R10), Y0
+	VMOVUPS 32(R10), Y1
+	VSHUFPS $0xdd, Y1, Y0, Y3
+	VPERMPD $0xd8, Y3, Y3
+	VPERMPS Y3, Y15, Y3
+	VMOVUPS Y3, (BX)
+	ADDQ    $32, DI
+	ADDQ    $32, BX
+	ADDQ    $64, SI
+	SUBQ    $64, R10
+	DECQ    CX
+	JNZ     synpre
+
+	VZEROUPPER
+	RET
+
+// func qmfSynPostAVX2(v, c, s *float32)
+TEXT ·qmfSynPostAVX2(SB), NOSPLIT, $0-24
+	MOVQ    v+0(FP), DI
+	MOVQ    c+8(FP), DX
+	MOVQ    s+16(FP), BX
+	LEAQ    480(DI), R8
+	VMOVDQU reverse8<>(SB), Y15
+	VMOVUPS altSign<>(SB), Y14
+	MOVQ    $8, CX
+
+synpost:
+	VMOVUPS (DX), Y0
+	VMOVUPS (BX), Y1
+	VXORPS  Y14, Y1, Y1
+	VSUBPS  Y0, Y1, Y2
+	VMOVUPS Y2, (DI)
+	VADDPS  Y1, Y0, Y3
+	VPERMPS Y3, Y15, Y3
+	VMOVUPS Y3, (R8)
+	ADDQ    $32, DI
+	ADDQ    $32, DX
+	ADDQ    $32, BX
+	SUBQ    $32, R8
+	DECQ    CX
+	JNZ     synpost
+
+	VZEROUPPER
+	RET

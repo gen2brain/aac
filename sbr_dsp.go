@@ -85,12 +85,9 @@ type qmfAnalysis struct {
 }
 
 type qmfSynthesis struct {
-	bands int
-	dct   *imdct
-	re    []float32
-	im    []float32
-	c     []float32
-	s     []float32
+	dct    *imdct
+	re, im [64]float32
+	c, s   [64]float32
 }
 
 func cis(x float64) complex128 {
@@ -131,15 +128,8 @@ func (q *qmfBank) synthesize(x []complex64, v []float32) {
 	}
 }
 
-func newQMFSynthesis(bands int) *qmfSynthesis {
-	return &qmfSynthesis{
-		bands: bands,
-		dct:   newIMDCT(2*bands, 1.0/64),
-		re:    make([]float32, bands),
-		im:    make([]float32, bands),
-		c:     make([]float32, bands),
-		s:     make([]float32, bands),
-	}
+func newQMFSynthesis() *qmfSynthesis {
+	return &qmfSynthesis{dct: newIMDCT(128, 1.0/64)}
 }
 
 func initQMF() {
@@ -156,7 +146,7 @@ func initQMF() {
 			tw[2][k], tw[3][k] = real(a), imag(a)
 			tw[4][k], tw[5][k] = real(b), imag(b)
 		}
-		qmfSyn = newQMFSynthesis(64)
+		qmfSyn = newQMFSynthesis()
 		qmfDown = &qmfBank{fft: newFFT(64), pre: make([]complex64, 32), post: make([]complex64, 64), re: make([]float32, 64), im: make([]float32, 64)}
 		for k := range 32 {
 			qmfDown.pre[k] = complex64(cis(-127.5*math.Pi*(float64(k)+0.5)/64) / 64)
@@ -190,27 +180,25 @@ func qmfAnaPostGo(out *[32]complex64, or, oi *[32]float32, tw *[6][32]float32) {
 }
 
 func (q *qmfSynthesis) synthesize(x []complex64, v []float32) {
-	n := q.bands
-	re, im := q.re[:n], q.im[:n]
-	for k, c := range x[:n] {
-		re[k], im[k] = real(c), imag(c)
-	}
-	for k := range n / 2 {
-		im[k], im[n-1-k] = im[n-1-k], im[k]
-	}
+	qmfSynPre(&q.re, &q.im, (*[64]complex64)(x))
+	q.dct.dct4(q.c[:], q.re[:])
+	q.dct.dct4(q.s[:], q.im[:])
+	qmfSynPost((*[128]float32)(v), &q.c, &q.s)
+}
 
-	q.dct.dct4(q.c, re)
-	q.dct.dct4(q.s, im)
-
-	c, s := q.c[:n], q.s[:n]
-	for k := 1; k < n; k += 2 {
-		s[k] = -s[k]
+func qmfSynPreGo(re, im *[64]float32, x *[64]complex64) {
+	for k := range 64 {
+		re[k], im[k] = real(x[k]), imag(x[63-k])
 	}
+}
 
-	v = v[:2*n]
-	for k := range n {
-		v[k] = s[k] - c[k]
-		v[2*n-1-k] = c[k] + s[k]
+func qmfSynPostGo(v *[128]float32, c, s *[64]float32) {
+	for k := range 64 {
+		ck, sk := c[k], s[k]
+		if k&1 != 0 {
+			sk = -sk
+		}
+		v[k], v[127-k] = sk-ck, ck+sk
 	}
 }
 

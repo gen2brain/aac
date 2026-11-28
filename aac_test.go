@@ -847,5 +847,22 @@ func TestQMFTwiddleKernels(t *testing.T) {
 		for i := range want {
 			exact("post", []float32{real(got[i]), imag(got[i])}, []float32{real(want[i]), imag(want[i])})
 		}
+
+		var x [64]complex64
+		var c, sn [64]float32
+		for i := range x {
+			x[i] = complex(float32(rng.Float64()*2-1), float32(rng.Float64()*2-1))
+			c[i], sn[i] = float32(rng.Float64()*2-1), float32(rng.Float64()*2-1)
+		}
+		var sr, si, wsr, wsi [64]float32
+		qmfSynPre(&sr, &si, &x)
+		qmfSynPreGo(&wsr, &wsi, &x)
+		exact("syn pre re", sr[:], wsr[:])
+		exact("syn pre im", si[:], wsi[:])
+
+		var v, wv [128]float32
+		qmfSynPost(&v, &c, &sn)
+		qmfSynPostGo(&wv, &c, &sn)
+		exact("syn post", v[:], wv[:])
 	}
 }

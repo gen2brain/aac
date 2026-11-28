@@ -726,3 +726,52 @@ anapost:
 	SUBS   $1, R10
 	BNE    anapost
 	RET
+
+// func qmfSynPreNEON(re, im *float32, x *complex64)
+TEXT ·qmfSynPreNEON(SB), NOSPLIT, $0-24
+	MOVD re+0(FP), R0
+	MOVD im+8(FP), R1
+	MOVD x+16(FP), R2
+	ADD  $480, R2, R3
+	MOVD $16, R4
+
+synpre:
+	VLD2.P 32(R2), [V0.S4, V1.S4]
+	VST1.P [V0.S4], 16(R0)
+	VLD2   (R3), [V2.S4, V3.S4]
+	VREV64 V3.S4, V3.S4
+	VEXT   $8, V3.B16, V3.B16, V3.B16
+	VST1.P [V3.S4], 16(R1)
+	SUB    $32, R3
+	SUBS   $1, R4
+	BNE    synpre
+	RET
+
+// func qmfSynPostNEON(v, c, s *float32)
+TEXT ·qmfSynPostNEON(SB), NOSPLIT, $0-24
+	MOVD v+0(FP), R0
+	MOVD c+8(FP), R1
+	MOVD s+16(FP), R2
+	ADD  $480, R0, R3
+	MOVW $0x80000000, R6
+	VDUP R6, V31.S4
+	MOVD $8, R4
+
+synpost:
+	VLD2.P 32(R1), [V0.S4, V1.S4]
+	VLD2.P 32(R2), [V2.S4, V3.S4]
+	VEOR   V31.B16, V3.B16, V3.B16
+	VFSUB  V0.S4, V2.S4, V4.S4
+	VFSUB  V1.S4, V3.S4, V5.S4
+	VST2.P [V4.S4, V5.S4], 32(R0)
+	VFADD  V2.S4, V0.S4, V6.S4
+	VFADD  V3.S4, V1.S4, V7.S4
+	VREV64 V7.S4, V20.S4
+	VEXT   $8, V20.B16, V20.B16, V20.B16
+	VREV64 V6.S4, V21.S4
+	VEXT   $8, V21.B16, V21.B16, V21.B16
+	VST2   [V20.S4, V21.S4], (R3)
+	SUB    $32, R3
+	SUBS   $1, R4
+	BNE    synpost
+	RET

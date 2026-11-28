@@ -803,3 +803,60 @@ anapost:
 	SUB        X21, X20
 	BNEZ       X20, anapost
 	RET
+
+// func qmfSynPreRVV(re, im *float32, x *complex64)
+TEXT ·qmfSynPreRVV(SB), NOSPLIT, $0-24
+	MOV re+0(FP), X10
+	MOV im+8(FP), X11
+	MOV x+16(FP), X12
+	ADD $508, X12, X13
+	MOV $-8, X7
+	MOV $64, X14
+
+synpre:
+	VSETVLI    X14, E32, M1, TA, MA, X15
+	VLSEG2E32V (X12), V0
+	VSE32V     V0, (X10)
+	VLSE32V    (X13), X7, V2
+	VSE32V     V2, (X11)
+	SLLI       $2, X15, X5
+	SLLI       $3, X15, X6
+	ADD        X5, X10
+	ADD        X5, X11
+	ADD        X6, X12
+	SUB        X6, X13
+	SUB        X15, X14
+	BNEZ       X14, synpre
+	RET
+
+// func qmfSynPostRVV(v, c, s *float32)
+TEXT ·qmfSynPostRVV(SB), NOSPLIT, $0-24
+	MOV v+0(FP), X10
+	MOV c+8(FP), X11
+	MOV s+16(FP), X12
+	ADD $508, X10, X13
+	ADD $504, X10, X16
+	MOV $-8, X7
+	MOV $32, X14
+
+synpost:
+	VSETVLI    X14, E32, M1, TA, MA, X15
+	VLSEG2E32V (X11), V0
+	VLSEG2E32V (X12), V2
+	VFSGNJNVV  V3, V3, V3
+	VFSUBVV    V0, V2, V4
+	VFSUBVV    V1, V3, V5
+	VSSEG2E32V V4, (X10)
+	VFADDVV    V2, V0, V6
+	VFADDVV    V3, V1, V7
+	VSSE32V    V6, X7, (X13)
+	VSSE32V    V7, X7, (X16)
+	SLLI       $3, X15, X6
+	ADD        X6, X10
+	ADD        X6, X11
+	ADD        X6, X12
+	SUB        X6, X13
+	SUB        X6, X16
+	SUB        X15, X14
+	BNEZ       X14, synpost
+	RET

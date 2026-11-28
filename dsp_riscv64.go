@@ -44,6 +44,12 @@ func qmfAnaPreRVV(re, im, u, tw *float32)
 //go:noescape
 func qmfAnaPostRVV(out *complex64, or, oi, tw *float32)
 
+//go:noescape
+func qmfSynPreRVV(re, im *float32, x *complex64)
+
+//go:noescape
+func qmfSynPostRVV(v, c, s *float32)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		if s == 1 {
@@ -113,5 +119,13 @@ func dspInit() {
 
 	qmfAnaPost = func(out *[32]complex64, or, oi *[32]float32, tw *[6][32]float32) {
 		qmfAnaPostRVV(&out[0], &or[0], &oi[0], &tw[0][0])
+	}
+
+	qmfSynPre = func(re, im *[64]float32, x *[64]complex64) {
+		qmfSynPreRVV(&re[0], &im[0], &x[0])
+	}
+
+	qmfSynPost = func(v *[128]float32, c, s *[64]float32) {
+		qmfSynPostRVV(&v[0], &c[0], &s[0])
 	}
 }

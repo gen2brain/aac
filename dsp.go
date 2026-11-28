@@ -10,6 +10,8 @@ var (
 	qmfSynWindow = qmfSynWindowGo
 	qmfAnaPre    = qmfAnaPreGo
 	qmfAnaPost   = qmfAnaPostGo
+	qmfSynPre    = qmfSynPreGo
+	qmfSynPost   = qmfSynPostGo
 
 	sbrHFRow     = sbrHFRowGo
 	sbrGainRow   = sbrGainRowGo
