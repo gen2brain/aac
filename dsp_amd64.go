@@ -121,12 +121,8 @@ func dspInit() {
 	}
 
 	sbrHFRow = func(dst, x0, x1, x2, a0, a1 []complex64) {
-		n := len(dst) &^ 3
-		if n > 0 {
+		if n := len(dst); n > 0 {
 			sbrHFRowAVX2(&dst[0], &x0[:n][0], &x1[:n][0], &x2[:n][0], &a0[:n][0], &a1[:n][0], n)
-		}
-		if n < len(dst) {
-			sbrHFRowGo(dst[n:], x0[n:], x1[n:], x2[n:], a0[n:], a1[n:])
 		}
 	}
 
@@ -151,12 +147,8 @@ func dspInit() {
 	}
 
 	sbrGainRow = func(dst, x []complex64, g, q []float32, noise []complex64) {
-		n := len(dst) &^ 3
-		if n > 0 {
+		if n := len(dst); n > 0 {
 			sbrGainRowAVX2(&dst[0], &x[:n][0], &g[:n][0], &q[:n][0], &noise[:n][0], n)
-		}
-		if n < len(dst) {
-			sbrGainRowGo(dst[n:], x[n:], g[n:], q[n:], noise[n:])
 		}
 	}
 

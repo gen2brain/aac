@@ -695,6 +695,14 @@ GLOBL dup4<>(SB), RODATA|NOPTR, $32
 	VMULPS    dst, Y15, Y15 \
 	VADDSUBPS Y15, Y14, dst
 
+#define CMULX(a, x, dst) \
+	VMOVSLDUP a, X14 \
+	VMOVSHDUP a, X15 \
+	VMULPS    x, X14, X14 \
+	VPERMILPS $0xb1, x, dst \
+	VMULPS    dst, X15, X15 \
+	VADDSUBPS X15, X14, dst
+
 // func sbrHFRowAVX2(dst, x0, x1, x2, a0, a1 *complex64, n int)
 TEXT ·sbrHFRowAVX2(SB), NOSPLIT, $0-56
 	MOVQ dst+0(FP), DI
@@ -704,7 +712,9 @@ TEXT ·sbrHFRowAVX2(SB), NOSPLIT, $0-56
 	MOVQ a0+32(FP), R10
 	MOVQ a1+40(FP), R11
 	MOVQ n+48(FP), CX
+	MOVQ CX, BX
 	SHRQ $2, CX
+	JZ   hftail2
 
 hfrow:
 	VMOVUPS (R10), Y0
@@ -726,6 +736,41 @@ hfrow:
 	DECQ    CX
 	JNZ     hfrow
 
+hftail2:
+	TESTQ   $2, BX
+	JZ      hftail1
+	VMOVUPS (R10), X0
+	VMOVUPS (R8), X1
+	CMULX(X0, X1, X2)
+	VMOVUPS (R11), X0
+	VMOVUPS (R9), X1
+	CMULX(X0, X1, X3)
+	VMOVUPS (SI), X4
+	VADDPS  X2, X4, X4
+	VADDPS  X3, X4, X4
+	VMOVUPS X4, (DI)
+	ADDQ    $16, DI
+	ADDQ    $16, SI
+	ADDQ    $16, R8
+	ADDQ    $16, R9
+	ADDQ    $16, R10
+	ADDQ    $16, R11
+
+hftail1:
+	TESTQ  $1, BX
+	JZ     hfdone
+	VMOVSD (R10), X0
+	VMOVSD (R8), X1
+	CMULX(X0, X1, X2)
+	VMOVSD (R11), X0
+	VMOVSD (R9), X1
+	CMULX(X0, X1, X3)
+	VMOVSD (SI), X4
+	VADDPS X2, X4, X4
+	VADDPS X3, X4, X4
+	VMOVSD X4, (DI)
+
+hfdone:
 	VZEROUPPER
 	RET
 
@@ -737,8 +782,10 @@ TEXT ·sbrGainRowAVX2(SB), NOSPLIT, $0-48
 	MOVQ    nq+24(FP), R9
 	MOVQ    noise+32(FP), R10
 	MOVQ    n+40(FP), CX
+	MOVQ    CX, BX
 	SHRQ    $2, CX
 	VMOVDQU dup4<>(SB), Y13
+	JZ      gaintail2
 
 gainrow:
 	VBROADCASTF128 (R8), Y0
@@ -757,6 +804,38 @@ gainrow:
 	DECQ           CX
 	JNZ            gainrow
 
+gaintail2:
+	TESTQ     $2, BX
+	JZ        gaintail1
+	VMOVSD    (R8), X0
+	VUNPCKLPS X0, X0, X0
+	VMOVSD    (R9), X1
+	VUNPCKLPS X1, X1, X1
+	VMULPS    (SI), X0, X2
+	VMULPS    (R10), X1, X3
+	VADDPS    X3, X2, X2
+	VMOVUPS   X2, (DI)
+	ADDQ      $16, DI
+	ADDQ      $16, SI
+	ADDQ      $8, R8
+	ADDQ      $8, R9
+	ADDQ      $16, R10
+
+gaintail1:
+	TESTQ     $1, BX
+	JZ        gaindone
+	VMOVSS    (R8), X0
+	VUNPCKLPS X0, X0, X0
+	VMOVSS    (R9), X1
+	VUNPCKLPS X1, X1, X1
+	VMOVSD    (SI), X4
+	VMULPS    X4, X0, X2
+	VMOVSD    (R10), X5
+	VMULPS    X5, X1, X3
+	VADDPS    X3, X2, X2
+	VMOVSD    X2, (DI)
+
+gaindone:
 	VZEROUPPER
 	RET
 

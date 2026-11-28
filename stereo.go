@@ -2,39 +2,6 @@ package aac
 
 import "math"
 
-func (d *Decoder) dequant(s *ics, spec []float32) error {
-	info := &s.info
-	clear(spec[:1024])
-
-	win := 0
-	for g := range info.numGroups {
-		for b := range info.maxSFB {
-			cb := s.cb[g][b]
-			if cb == zeroHCB || cb >= noiseHCB {
-				continue
-			}
-
-			gain := pow2SF[s.sf[g][b]]
-			lo, hi := int(info.swb[b]), int(info.swb[b+1])
-			for w := range info.groupLen[g] {
-				off := (win + w) * info.winLen
-				q, x := s.q[off+lo:off+hi], spec[off+lo:off+hi]
-				x = x[:len(q)]
-				for i, v := range q {
-					j := v + iqOff
-					if uint32(j) >= uint32(len(invQuant)) {
-						return ErrInvalid
-					}
-					x[i] = invQuant[j] * gain
-				}
-			}
-		}
-		win += info.groupLen[g]
-	}
-
-	return nil
-}
-
 func (d *Decoder) noise(s *ics, spec []float32, left *ics, lspec []float32) {
 	info := &s.info
 

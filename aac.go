@@ -592,12 +592,8 @@ func (d *Decoder) decodeBlock(br *bitReader) error {
 
 func (d *Decoder) decodeSCE(br *bitReader, c, kind, tag int) error {
 	s := &d.ics[0]
-	if err := d.readICS(br, s, false); err != nil {
-		return err
-	}
-
 	ch := &d.chans[c]
-	if err := d.dequant(s, ch.spec[:]); err != nil {
+	if err := d.readICS(br, s, false, ch.spec[:]); err != nil {
 		return err
 	}
 
@@ -647,18 +643,11 @@ func (d *Decoder) decodeCPE(br *bitReader, cs [2]int, tag int) error {
 		r.info = l.info
 	}
 
-	if err := d.readICS(br, l, common); err != nil {
-		return err
-	}
-	if err := d.readICS(br, r, common); err != nil {
-		return err
-	}
-
 	cl, cr := &d.chans[cs[0]], &d.chans[cs[1]]
-	if err := d.dequant(l, cl.spec[:]); err != nil {
+	if err := d.readICS(br, l, common, cl.spec[:]); err != nil {
 		return err
 	}
-	if err := d.dequant(r, cr.spec[:]); err != nil {
+	if err := d.readICS(br, r, common, cr.spec[:]); err != nil {
 		return err
 	}
 

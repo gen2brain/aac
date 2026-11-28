@@ -51,11 +51,7 @@ func (d *Decoder) decodeCCE(br *bitReader) error {
 	scale := cceScale[br.read(2)]
 
 	s := &d.ics[0]
-	if err := d.readICS(br, s, false); err != nil {
-		return err
-	}
-
-	if err := d.dequant(s, c.spec[:]); err != nil {
+	if err := d.readICS(br, s, false, c.spec[:]); err != nil {
 		return err
 	}
 

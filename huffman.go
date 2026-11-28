@@ -21,13 +21,12 @@ const huffSub = 1 << 5
 type specTable struct {
 	bits  uint
 	prim  uint
-	table []uint64
+	table []uint32
 }
 
 var (
 	huffOnce   sync.Once
 	huffTables [12]huffTable
-	cbValues   [12][]uint32
 	specTables [12]specTable
 )
 
@@ -104,25 +103,30 @@ func initHuff() {
 				}
 				vals[idx] = packed
 			}
-			cbValues[cb] = vals
+			width := uint32(6)
+			if dim == 4 {
+				width = 3
+			}
 
 			h := &huffTables[cb]
-			st := specTable{bits: h.bits, prim: h.prim, table: make([]uint64, len(h.table))}
+			st := specTable{bits: h.bits, prim: h.prim, table: make([]uint32, len(h.table))}
 			for i, e := range h.table {
 				if e&huffSub != 0 || e&0x1f == 0 {
-					st.table[i] = uint64(e)
+					st.table[i] = e
 					continue
 				}
 
 				packed := vals[e>>8]
-				var nz, sh uint64
-				if !signed {
-					for d := range dim {
-						if int8(packed>>(8*d)) != 0 {
-							nz++
-						}
+				var nz, sh, fields uint32
+				for d := range dim {
+					q := uint32(int8(packed >> (8 * d)))
+					fields |= (q & (1<<width - 1)) << (width * uint32(d))
+					if !signed && q != 0 {
+						nz++
 					}
-					r := uint64(0)
+				}
+				if !signed {
+					r := uint32(0)
 					for d := range dim {
 						if int8(packed>>(8*d)) != 0 {
 							sh |= (nz - 1 - r) << (2 * d)
@@ -130,28 +134,26 @@ func initHuff() {
 						}
 					}
 				}
-				st.table[i] = uint64(packed)<<32 | sh<<16 | nz<<8 | uint64(e&0x1f)
+				st.table[i] = fields<<17 | sh<<9 | nz<<6 | (e&0x1f + nz)
 			}
 			specTables[cb] = st
 		}
 	})
 }
 
-func (b *bitReader) specSigns(t *specTable) (uint64, int32) {
+func (b *bitReader) specSigns(t *specTable) (uint32, int32) {
 	if b.n < 32 {
 		b.refill()
 	}
 	v := uint32(b.cache >> (64 - t.bits))
 	e := t.table[v>>(t.bits-t.prim)]
 	if e&huffSub != 0 {
-		e = t.table[uint32(e>>8)+v&(1<<(t.bits-t.prim)-1)]
+		e = t.table[e>>8+v&(1<<(t.bits-t.prim)-1)]
 	}
 	l := uint(e & 0x1f)
+	signs := int32(b.cache>>(64-l)) & (1<<(e>>6&7) - 1)
 	b.cache <<= l
-	ns := uint(e>>8) & 7
-	signs := int32(b.cache >> (64 - ns))
-	b.cache <<= ns
-	b.n -= l + ns
+	b.n -= l
 
 	return e, signs
 }

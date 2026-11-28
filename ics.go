@@ -84,7 +84,7 @@ func (d *Decoder) readICSInfo(br *bitReader, info *icsInfo) error {
 	return nil
 }
 
-func (d *Decoder) readICS(br *bitReader, s *ics, commonWindow bool) error {
+func (d *Decoder) readICS(br *bitReader, s *ics, commonWindow bool, spec []float32) error {
 	s.globalGain = int(br.read(8))
 
 	if !commonWindow {
@@ -136,7 +136,7 @@ func (d *Decoder) readICS(br *bitReader, s *ics, commonWindow bool) error {
 		return ErrInvalid
 	}
 
-	if err := readSpectrum(br, s); err != nil {
+	if err := readSpectrum(br, s, spec); err != nil {
 		return err
 	}
 
@@ -147,6 +147,19 @@ func (d *Decoder) readICS(br *bitReader, s *ics, commonWindow bool) error {
 		} else {
 			s.q[k] -= amp
 		}
+
+		b := 0
+		for int(info.swb[b+1]) <= k {
+			b++
+		}
+		if cb := s.cb[0][b]; b >= info.maxSFB || cb == zeroHCB || cb >= noiseHCB {
+			continue
+		}
+		j := s.q[k] + iqOff
+		if uint32(j) >= uint32(len(invQuant)) {
+			return ErrInvalid
+		}
+		spec[k] = invQuant[j] * pow2SF[s.sf[0][b]]
 	}
 
 	return nil
@@ -321,15 +334,15 @@ func readTNS(br *bitReader, s *ics) {
 	}
 }
 
-func specSign(packed uint32, signs int32, sh uint32) int32 {
-	v := int32(int8(packed))
+func specSign(v, signs int32, sh uint32) int32 {
 	m := -(signs >> (sh & 3) & 1)
 
 	return v ^ m - m
 }
 
-func readSpectrum(br *bitReader, s *ics) error {
+func readSpectrum(br *bitReader, s *ics, spec []float32) error {
 	info := &s.info
+	clear(spec[:1024])
 
 	win := 0
 	for g := range info.numGroups {
@@ -340,6 +353,7 @@ func readSpectrum(br *bitReader, s *ics) error {
 			}
 
 			t := &specTables[cb]
+			gain := pow2SF[s.sf[g][b]]
 			dim := 2
 			if cb <= 4 {
 				dim = 4
@@ -348,18 +362,24 @@ func readSpectrum(br *bitReader, s *ics) error {
 			lo, hi := int(info.swb[b]), int(info.swb[b+1])
 			for w := range info.groupLen[g] {
 				q := s.q[(win+w)*info.winLen:][:hi]
+				x := spec[(win+w)*info.winLen:][:hi]
 				if dim == 4 {
 					for k := lo; k+4 <= hi; k += 4 {
 						e, signs := br.specSigns(t)
 						if e&0x1f == 0 {
 							return ErrInvalid
 						}
-						packed, sh := uint32(e>>32), uint32(e>>16)
+						sh := e >> 9
 						d := (*[4]int32)(q[k : k+4])
-						d[0] = specSign(packed, signs, sh)
-						d[1] = specSign(packed>>8, signs, sh>>2)
-						d[2] = specSign(packed>>16, signs, sh>>4)
-						d[3] = specSign(packed>>24, signs, sh>>6)
+						d[0] = specSign(int32(e<<12)>>29, signs, sh)
+						d[1] = specSign(int32(e<<9)>>29, signs, sh>>2)
+						d[2] = specSign(int32(e<<6)>>29, signs, sh>>4)
+						d[3] = specSign(int32(e<<3)>>29, signs, sh>>6)
+						o := (*[4]float32)(x[k : k+4])
+						o[0] = invQuant[d[0]+iqOff] * gain
+						o[1] = invQuant[d[1]+iqOff] * gain
+						o[2] = invQuant[d[2]+iqOff] * gain
+						o[3] = invQuant[d[3]+iqOff] * gain
 					}
 
 					continue
@@ -370,10 +390,10 @@ func readSpectrum(br *bitReader, s *ics) error {
 					if e&0x1f == 0 {
 						return ErrInvalid
 					}
-					packed, sh := uint32(e>>32), uint32(e>>16)
+					sh := e >> 9
 					d := (*[2]int32)(q[k : k+2])
-					d[0] = specSign(packed, signs, sh)
-					d[1] = specSign(packed>>8, signs, sh>>2)
+					d[0] = specSign(int32(e<<9)>>26, signs, sh)
+					d[1] = specSign(int32(e<<3)>>26, signs, sh>>2)
 
 					if cb == escHCB {
 						for j := range 2 {
@@ -397,6 +417,8 @@ func readSpectrum(br *bitReader, s *ics) error {
 							q[k+j] = e
 						}
 					}
+					x[k] = invQuant[d[0]+iqOff] * gain
+					x[k+1] = invQuant[d[1]+iqOff] * gain
 				}
 			}
 		}
