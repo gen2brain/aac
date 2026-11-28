@@ -65,6 +65,10 @@ type sbrState struct {
 
 	gTemp [sbrCols + 4][sbrMaxBands]float32
 	qTemp [sbrCols + 4][sbrMaxBands]float32
+	gRow  [sbrMaxBands]float32
+	qRow  [sbrMaxBands]float32
+	a0    [sbrMaxBands]complex64
+	a1    [sbrMaxBands]complex64
 
 	ps  *psState
 	xs  [sbrMaxSlots + psLookahead][64]complex64
@@ -675,6 +679,7 @@ func (s *sbrState) hfGenerate(ch *sbrChannel, f *sbrFrame) {
 		clear(ch.xHigh[c][t.kx : t.kx+t.m])
 	}
 
+	a0s, a1s := &s.a0, &s.a1
 	k := t.kx
 	for pi, pn := range t.pNum {
 		for x := range pn {
@@ -685,16 +690,48 @@ func (s *sbrState) hfGenerate(ch *sbrChannel, f *sbrFrame) {
 			}
 
 			b := bw[t.bandQ[k-t.kx]]
-			a0 := alpha[p][0] * complex(b, 0)
-			a1 := alpha[p][1] * complex(b*b, 0)
-			for l := lo; l < hi; l++ {
-				c := l + sbrHFAdj
-				ch.xHigh[c][k] = ch.xLow[c][p] + a0*ch.xLow[c-1][p] + a1*ch.xLow[c-2][p]
-			}
+			a0s[k] = alpha[p][0] * complex(b, 0)
+			a1s[k] = alpha[p][1] * complex(b*b, 0)
 			k++
 		}
 	}
+
+	for c := lo + sbrHFAdj; c < hi+sbrHFAdj; c++ {
+		row, x0, x1, x2 := &ch.xHigh[c], &ch.xLow[c], &ch.xLow[c-1], &ch.xLow[c-2]
+		k := t.kx
+		for pi, pn := range t.pNum {
+			p := t.pStart[pi]
+			sbrHFRow(row[k:k+pn], x0[p:p+pn], x1[p:p+pn], x2[p:p+pn], a0s[k:k+pn], a1s[k:k+pn])
+			k += pn
+		}
+	}
 }
+
+func sbrHFRowGo(dst, x0, x1, x2, a0, a1 []complex64) {
+	x0, x1, x2 = x0[:len(dst)], x1[:len(dst)], x2[:len(dst)]
+	a0, a1 = a0[:len(dst)], a1[:len(dst)]
+	for i := range dst {
+		ar, ai, br, bi := real(a0[i]), imag(a0[i]), real(x1[i]), imag(x1[i])
+		cr, ci, dr, di := real(a1[i]), imag(a1[i]), real(x2[i]), imag(x2[i])
+		pr, pi := ar*br-ai*bi, ar*bi+ai*br
+		qr, qi := cr*dr-ci*di, cr*di+ci*dr
+		dst[i] = complex(real(x0[i])+pr+qr, imag(x0[i])+pi+qi)
+	}
+}
+
+func sbrGainRowGo(dst, x []complex64, g, q []float32, noise []complex64) {
+	x, g, q, noise = x[:len(dst)], g[:len(dst)], q[:len(dst)], noise[:len(dst)]
+	for j := range dst {
+		dst[j] = complex(real(x[j])*g[j]+real(noise[j])*q[j], imag(x[j])*g[j]+imag(noise[j])*q[j])
+	}
+}
+
+var sbrNoise2 = func() (n [1024]complex64) {
+	copy(n[:512], sbrNoise[:])
+	copy(n[512:], sbrNoise[:])
+
+	return n
+}()
 
 func predict(xl *[sbrCols][32]complex64, k, lf int) [2]complex64 {
 	var r01, i01, r02, i02, r11, r12, i12, r22 float64
@@ -940,18 +977,25 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 		clear(y[c][:])
 	}
 
-	fNoise, fSine := ch.indexNoise, ch.indexSine
+	var sines [sbrMaxEnv]bool
+	for l := range le {
+		for j := range m {
+			sines[l] = sines[l] || sIndex[l][j]
+		}
+	}
+
+	gRow, qRow := &s.gRow, &s.qRow
+	fSine := ch.indexSine
 	for c := range n {
 		i := i0 + c
 		l := env(i)
 		col := i + sbrHFAdj
 		smooth := l != g.lA && l != laPrev && hsl != 0
+		quiet := l == g.lA || l == laPrev
 		fSine = (ch.indexSine + c) % 4
 		phi := sbrPhi[fSine]
 
 		for j := range m {
-			k := kx + j
-
 			gf := gTemp[c+hsl][j]
 			if smooth {
 				gf = 0
@@ -959,10 +1003,11 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 					gf += gTemp[c+hsl-q][j] * sbrHSmooth[q]
 				}
 			}
+			gRow[j] = gf
 
 			var qf float32
 			switch {
-			case l == g.lA || l == laPrev || sBoost[l][j] != 0:
+			case quiet || sBoost[l][j] != 0:
 			case hsl != 0:
 				for q := 0; q <= hsl; q++ {
 					qf += qTemp[c+hsl-q][j] * sbrHSmooth[q]
@@ -970,25 +1015,30 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 			default:
 				qf = qTemp[c+hsl][j]
 			}
+			qRow[j] = qf
+		}
 
-			fNoise = (ch.indexNoise + c*m + j + 1) % 512
-			out := ch.xHigh[col][k]*complex(gf, 0) + sbrNoise[fNoise]*complex(qf, 0)
+		start := (ch.indexNoise + c*m + 1) % 512
+		sbrGainRow(y[col][kx:kx+m], ch.xHigh[col][kx:kx+m], gRow[:m], qRow[:m], sbrNoise2[start:start+m])
 
-			if sIndex[l][j] {
+		if sines[l] {
+			for j := range m {
+				if !sIndex[l][j] {
+					continue
+				}
+				k := kx + j
 				sv := sBoost[l][j]
 				alt := float32(1)
 				if k%2 == 1 {
 					alt = -1
 				}
-				out += complex(sv*real(phi), sv*alt*imag(phi))
+				y[col][k] += complex(sv*real(phi), sv*alt*imag(phi))
 			}
-
-			y[col][k] = out
 		}
 	}
 
 	if n > 0 {
-		ch.indexNoise = fNoise
+		ch.indexNoise = (ch.indexNoise + n*m) % 512
 		ch.indexSine = (fSine + 1) % 4
 	}
 

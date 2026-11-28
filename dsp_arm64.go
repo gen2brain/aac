@@ -23,6 +23,12 @@ func qmfAnaWindowNEON(u, x, w *float32)
 //go:noescape
 func qmfSynWindowNEON(out, v, w *float32)
 
+//go:noescape
+func sbrHFRowNEON(dst, x0, x1, x2, a0, a1 *complex64, n int)
+
+//go:noescape
+func sbrGainRowNEON(dst, x *complex64, gain, nq *float32, noise *complex64, n int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		switch {
@@ -65,5 +71,25 @@ func dspInit() {
 
 	qmfSynWindow = func(out, v []float32) {
 		qmfSynWindowNEON(&out[:64][0], &v[:1280][0], &qmfWindow[0])
+	}
+
+	sbrHFRow = func(dst, x0, x1, x2, a0, a1 []complex64) {
+		n := len(dst) &^ 3
+		if n > 0 {
+			sbrHFRowNEON(&dst[0], &x0[:n][0], &x1[:n][0], &x2[:n][0], &a0[:n][0], &a1[:n][0], n)
+		}
+		if n < len(dst) {
+			sbrHFRowGo(dst[n:], x0[n:], x1[n:], x2[n:], a0[n:], a1[n:])
+		}
+	}
+
+	sbrGainRow = func(dst, x []complex64, g, q []float32, noise []complex64) {
+		n := len(dst) &^ 3
+		if n > 0 {
+			sbrGainRowNEON(&dst[0], &x[:n][0], &g[:n][0], &q[:n][0], &noise[:n][0], n)
+		}
+		if n < len(dst) {
+			sbrGainRowGo(dst[n:], x[n:], g[n:], q[n:], noise[n:])
+		}
 	}
 }

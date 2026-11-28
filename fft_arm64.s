@@ -422,3 +422,67 @@ synw:
 	SUBS   $1, R3
 	BNE    synw
 	RET
+
+// func sbrHFRowNEON(dst, x0, x1, x2, a0, a1 *complex64, n int)
+TEXT ·sbrHFRowNEON(SB), NOSPLIT, $0-56
+	MOVD dst+0(FP), R0
+	MOVD x0+8(FP), R1
+	MOVD x1+16(FP), R2
+	MOVD x2+24(FP), R3
+	MOVD a0+32(FP), R4
+	MOVD a1+40(FP), R5
+	MOVD n+48(FP), R6
+	LSR  $2, R6
+
+hfrow:
+	VLD2.P 32(R1), [V0.S4, V1.S4]
+	VLD2.P 32(R2), [V2.S4, V3.S4]
+	VLD2.P 32(R3), [V4.S4, V5.S4]
+	VLD2.P 32(R4), [V6.S4, V7.S4]
+	VLD2.P 32(R5), [V8.S4, V9.S4]
+	VFMUL  V2.S4, V6.S4, V10.S4
+	VFMUL  V3.S4, V7.S4, V11.S4
+	VFSUB  V11.S4, V10.S4, V10.S4
+	VFMUL  V3.S4, V6.S4, V11.S4
+	VFMUL  V2.S4, V7.S4, V12.S4
+	VFADD  V12.S4, V11.S4, V11.S4
+	VFMUL  V4.S4, V8.S4, V12.S4
+	VFMUL  V5.S4, V9.S4, V13.S4
+	VFSUB  V13.S4, V12.S4, V12.S4
+	VFMUL  V5.S4, V8.S4, V13.S4
+	VFMUL  V4.S4, V9.S4, V14.S4
+	VFADD  V14.S4, V13.S4, V13.S4
+	VFADD  V10.S4, V0.S4, V16.S4
+	VFADD  V12.S4, V16.S4, V16.S4
+	VFADD  V11.S4, V1.S4, V17.S4
+	VFADD  V13.S4, V17.S4, V17.S4
+	VST2.P [V16.S4, V17.S4], 32(R0)
+	SUBS   $1, R6
+	BNE    hfrow
+	RET
+
+// func sbrGainRowNEON(dst, x *complex64, gain, nq *float32, noise *complex64, n int)
+TEXT ·sbrGainRowNEON(SB), NOSPLIT, $0-48
+	MOVD dst+0(FP), R0
+	MOVD x+8(FP), R1
+	MOVD gain+16(FP), R2
+	MOVD nq+24(FP), R3
+	MOVD noise+32(FP), R4
+	MOVD n+40(FP), R6
+	LSR  $2, R6
+
+gainrow:
+	VLD2.P 32(R1), [V0.S4, V1.S4]
+	VLD2.P 32(R4), [V2.S4, V3.S4]
+	VLD1.P 16(R2), [V4.S4]
+	VLD1.P 16(R3), [V5.S4]
+	VFMUL  V4.S4, V0.S4, V16.S4
+	VFMUL  V5.S4, V2.S4, V18.S4
+	VFADD  V18.S4, V16.S4, V16.S4
+	VFMUL  V4.S4, V1.S4, V17.S4
+	VFMUL  V5.S4, V3.S4, V19.S4
+	VFADD  V19.S4, V17.S4, V17.S4
+	VST2.P [V16.S4, V17.S4], 32(R0)
+	SUBS   $1, R6
+	BNE    gainrow
+	RET

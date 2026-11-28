@@ -673,3 +673,43 @@ func TestQMFWindowKernels(t *testing.T) {
 	qmfSynWindowGo(want, x)
 	exact("synthesis", out, want)
 }
+
+func TestSBRRowKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(15, 16))
+	cv := func(n int) []complex64 {
+		v := make([]complex64, n)
+		for i := range v {
+			v[i] = complex(float32(rng.Float64()*2-1), float32(rng.Float64()*2-1))
+		}
+		return v
+	}
+	fv := func(n int) []float32 {
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = float32(rng.Float64() * 2)
+		}
+		return v
+	}
+	check := func(name string, n int, got, want []complex64) {
+		for i := range want {
+			d := complex128(got[i] - want[i])
+			e := math.Hypot(real(d), imag(d))
+			if runtime.GOARCH == "amd64" && e != 0 || e > 1e-5 {
+				t.Fatalf("%s n=%d index %d: %v, want %v", name, n, i, got[i], want[i])
+			}
+		}
+	}
+
+	for n := 1; n <= 64; n++ {
+		x0, x1, x2, a0, a1 := cv(n), cv(n), cv(n), cv(n), cv(n)
+		got, want := make([]complex64, n), make([]complex64, n)
+		sbrHFRow(got, x0, x1, x2, a0, a1)
+		sbrHFRowGo(want, x0, x1, x2, a0, a1)
+		check("hf row", n, got, want)
+
+		g, q := fv(n), fv(n)
+		sbrGainRow(got, x0, g, q, x1)
+		sbrGainRowGo(want, x0, g, q, x1)
+		check("gain row", n, got, want)
+	}
+}

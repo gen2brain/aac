@@ -23,6 +23,12 @@ func qmfAnaWindowRVV(u, x, w *float32)
 //go:noescape
 func qmfSynWindowRVV(out, v, w *float32)
 
+//go:noescape
+func sbrHFRowRVV(dst, x0, x1, x2, a0, a1 *complex64, n int)
+
+//go:noescape
+func sbrGainRowRVV(dst, x *complex64, gain, nq *float32, noise *complex64, n int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		if s == 1 {
@@ -54,5 +60,17 @@ func dspInit() {
 
 	qmfSynWindow = func(out, v []float32) {
 		qmfSynWindowRVV(&out[:64][0], &v[:1280][0], &qmfWindow[0])
+	}
+
+	sbrHFRow = func(dst, x0, x1, x2, a0, a1 []complex64) {
+		if n := len(dst); n > 0 {
+			sbrHFRowRVV(&dst[0], &x0[:n][0], &x1[:n][0], &x2[:n][0], &a0[:n][0], &a1[:n][0], n)
+		}
+	}
+
+	sbrGainRow = func(dst, x []complex64, g, q []float32, noise []complex64) {
+		if n := len(dst); n > 0 {
+			sbrGainRowRVV(&dst[0], &x[:n][0], &g[:n][0], &q[:n][0], &noise[:n][0], n)
+		}
 	}
 }

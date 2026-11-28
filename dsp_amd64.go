@@ -25,6 +25,12 @@ func qmfAnaWindowAVX2(u, x, w *float32)
 func qmfSynWindowAVX2(out, v, w *float32)
 
 //go:noescape
+func sbrHFRowAVX2(dst, x0, x1, x2, a0, a1 *complex64, n int)
+
+//go:noescape
+func sbrGainRowAVX2(dst, x *complex64, gain, nq *float32, noise *complex64, n int)
+
+//go:noescape
 func dct4PreAVX2(re, im, in, tr, ti *float32, m int)
 
 //go:noescape
@@ -54,6 +60,26 @@ func dspInit() {
 
 	qmfSynWindow = func(out, v []float32) {
 		qmfSynWindowAVX2(&out[:64][0], &v[:1280][0], &qmfWindow[0])
+	}
+
+	sbrHFRow = func(dst, x0, x1, x2, a0, a1 []complex64) {
+		n := len(dst) &^ 3
+		if n > 0 {
+			sbrHFRowAVX2(&dst[0], &x0[:n][0], &x1[:n][0], &x2[:n][0], &a0[:n][0], &a1[:n][0], n)
+		}
+		if n < len(dst) {
+			sbrHFRowGo(dst[n:], x0[n:], x1[n:], x2[n:], a0[n:], a1[n:])
+		}
+	}
+
+	sbrGainRow = func(dst, x []complex64, g, q []float32, noise []complex64) {
+		n := len(dst) &^ 3
+		if n > 0 {
+			sbrGainRowAVX2(&dst[0], &x[:n][0], &g[:n][0], &q[:n][0], &noise[:n][0], n)
+		}
+		if n < len(dst) {
+			sbrGainRowGo(dst[n:], x[n:], g[n:], q[n:], noise[n:])
+		}
 	}
 
 	dct4Pre = func(re, im, in, tr, ti []float32) {

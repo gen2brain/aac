@@ -417,3 +417,81 @@ synw:
 	SUB     X14, X13
 	BNEZ    X13, synw
 	RET
+
+// func sbrHFRowRVV(dst, x0, x1, x2, a0, a1 *complex64, n int)
+TEXT ·sbrHFRowRVV(SB), NOSPLIT, $0-56
+	MOV dst+0(FP), X10
+	MOV x0+8(FP), X11
+	MOV x1+16(FP), X12
+	MOV x2+24(FP), X13
+	MOV a0+32(FP), X14
+	MOV a1+40(FP), X15
+	MOV n+48(FP), X16
+
+hfrow:
+	VSETVLI    X16, E32, M1, TA, MA, X17
+	VLSEG2E32V (X11), V0
+	VLSEG2E32V (X12), V2
+	VLSEG2E32V (X13), V4
+	VLSEG2E32V (X14), V6
+	VLSEG2E32V (X15), V8
+	VFMULVV    V2, V6, V10
+	VFMULVV    V3, V7, V11
+	VFSUBVV    V11, V10, V10
+	VFMULVV    V3, V6, V11
+	VFMULVV    V2, V7, V12
+	VFADDVV    V12, V11, V11
+	VFMULVV    V4, V8, V12
+	VFMULVV    V5, V9, V13
+	VFSUBVV    V13, V12, V12
+	VFMULVV    V5, V8, V13
+	VFMULVV    V4, V9, V14
+	VFADDVV    V14, V13, V13
+	VFADDVV    V10, V0, V16
+	VFADDVV    V12, V16, V16
+	VFADDVV    V11, V1, V17
+	VFADDVV    V13, V17, V17
+	VSSEG2E32V V16, (X10)
+	SLLI       $3, X17, X18
+	ADD        X18, X10
+	ADD        X18, X11
+	ADD        X18, X12
+	ADD        X18, X13
+	ADD        X18, X14
+	ADD        X18, X15
+	SUB        X17, X16
+	BNEZ       X16, hfrow
+	RET
+
+// func sbrGainRowRVV(dst, x *complex64, gain, nq *float32, noise *complex64, n int)
+TEXT ·sbrGainRowRVV(SB), NOSPLIT, $0-48
+	MOV dst+0(FP), X10
+	MOV x+8(FP), X11
+	MOV gain+16(FP), X12
+	MOV nq+24(FP), X13
+	MOV noise+32(FP), X14
+	MOV n+40(FP), X16
+
+gainrow:
+	VSETVLI    X16, E32, M1, TA, MA, X17
+	VLSEG2E32V (X11), V0
+	VLSEG2E32V (X14), V2
+	VLE32V     (X12), V4
+	VLE32V     (X13), V5
+	VFMULVV    V4, V0, V16
+	VFMULVV    V5, V2, V18
+	VFADDVV    V18, V16, V16
+	VFMULVV    V4, V1, V17
+	VFMULVV    V5, V3, V19
+	VFADDVV    V19, V17, V17
+	VSSEG2E32V V16, (X10)
+	SLLI       $3, X17, X18
+	SLLI       $2, X17, X19
+	ADD        X18, X10
+	ADD        X18, X11
+	ADD        X18, X14
+	ADD        X19, X12
+	ADD        X19, X13
+	SUB        X17, X16
+	BNEZ       X16, gainrow
+	RET

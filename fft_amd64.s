@@ -674,3 +674,88 @@ synw:
 
 	VZEROUPPER
 	RET
+
+DATA dup4<>+0(SB)/4, $0
+DATA dup4<>+4(SB)/4, $0
+DATA dup4<>+8(SB)/4, $1
+DATA dup4<>+12(SB)/4, $1
+DATA dup4<>+16(SB)/4, $2
+DATA dup4<>+20(SB)/4, $2
+DATA dup4<>+24(SB)/4, $3
+DATA dup4<>+28(SB)/4, $3
+GLOBL dup4<>(SB), RODATA|NOPTR, $32
+
+// CMULAVX2 sets dst = a * x for four interleaved complex values, a and x
+// in registers, using Y14 and Y15 as scratch.
+#define CMULAVX2(a, x, dst) \
+	VMOVSLDUP a, Y14 \
+	VMOVSHDUP a, Y15 \
+	VMULPS    x, Y14, Y14 \
+	VPERMILPS $0xb1, x, dst \
+	VMULPS    dst, Y15, Y15 \
+	VADDSUBPS Y15, Y14, dst
+
+// func sbrHFRowAVX2(dst, x0, x1, x2, a0, a1 *complex64, n int)
+TEXT ·sbrHFRowAVX2(SB), NOSPLIT, $0-56
+	MOVQ dst+0(FP), DI
+	MOVQ x0+8(FP), SI
+	MOVQ x1+16(FP), R8
+	MOVQ x2+24(FP), R9
+	MOVQ a0+32(FP), R10
+	MOVQ a1+40(FP), R11
+	MOVQ n+48(FP), CX
+	SHRQ $2, CX
+
+hfrow:
+	VMOVUPS (R10), Y0
+	VMOVUPS (R8), Y1
+	CMULAVX2(Y0, Y1, Y2)
+	VMOVUPS (R11), Y0
+	VMOVUPS (R9), Y1
+	CMULAVX2(Y0, Y1, Y3)
+	VMOVUPS (SI), Y4
+	VADDPS  Y2, Y4, Y4
+	VADDPS  Y3, Y4, Y4
+	VMOVUPS Y4, (DI)
+	ADDQ    $32, DI
+	ADDQ    $32, SI
+	ADDQ    $32, R8
+	ADDQ    $32, R9
+	ADDQ    $32, R10
+	ADDQ    $32, R11
+	DECQ    CX
+	JNZ     hfrow
+
+	VZEROUPPER
+	RET
+
+// func sbrGainRowAVX2(dst, x *complex64, gain, nq *float32, noise *complex64, n int)
+TEXT ·sbrGainRowAVX2(SB), NOSPLIT, $0-48
+	MOVQ    dst+0(FP), DI
+	MOVQ    x+8(FP), SI
+	MOVQ    gain+16(FP), R8
+	MOVQ    nq+24(FP), R9
+	MOVQ    noise+32(FP), R10
+	MOVQ    n+40(FP), CX
+	SHRQ    $2, CX
+	VMOVDQU dup4<>(SB), Y13
+
+gainrow:
+	VBROADCASTF128 (R8), Y0
+	VPERMPS        Y0, Y13, Y0
+	VBROADCASTF128 (R9), Y1
+	VPERMPS        Y1, Y13, Y1
+	VMULPS         (SI), Y0, Y2
+	VMULPS         (R10), Y1, Y3
+	VADDPS         Y3, Y2, Y2
+	VMOVUPS        Y2, (DI)
+	ADDQ           $32, DI
+	ADDQ           $32, SI
+	ADDQ           $16, R8
+	ADDQ           $16, R9
+	ADDQ           $32, R10
+	DECQ           CX
+	JNZ            gainrow
+
+	VZEROUPPER
+	RET
