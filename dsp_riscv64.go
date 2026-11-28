@@ -73,6 +73,8 @@ func fft32RVV(xr, xi, yr, yi, tw *float32)
 
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
+		n := 4 * s * m
+		xr, xi, yr, yi, w = xr[:n], xi[:n], yr[:n], yi[:n], w[:6*m]
 		if s == 1 {
 			fft4FirstRVV(&xr[0], &xi[0], &yr[0], &yi[0], &w[0], m)
 		} else {
@@ -81,6 +83,8 @@ func dspInit() {
 	}
 
 	fftRadix2 = func(xr, xi, yr, yi, w []float32, s, m int) {
+		n := 2 * s * m
+		xr, xi, yr, yi, w = xr[:n], xi[:n], yr[:n], yi[:n], w[:2*m]
 		if m == 1 {
 			fft2RVV(&xr[0], &xi[0], &yr[0], &yi[0], s)
 		} else {
@@ -89,10 +93,14 @@ func dspInit() {
 	}
 
 	dct4Pre = func(re, im, in, tr, ti []float32) {
+		h := len(in) / 2
+		re, im, tr, ti = re[:h], im[:h], tr[:h], ti[:h]
 		dct4PreRVV(&re[0], &im[0], &in[0], &tr[0], &ti[0], len(in))
 	}
 
 	dct4Post = func(u, re, im, tr, ti []float32) {
+		h := len(u) / 2
+		re, im, tr, ti = re[:h], im[:h], tr[:h], ti[:h]
 		dct4PostRVV(&u[0], &re[0], &im[0], &tr[0], &ti[0], len(u))
 	}
 
