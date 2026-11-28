@@ -56,6 +56,15 @@ func sbrCovRVV(cov *float64, x *complex64, n, lf int)
 //go:noescape
 func sbrSmoothRowRVV(dst, r0, r1, r2, r3, r4, h *float32, n int)
 
+//go:noescape
+func winAddRVV(d, a, s, w *float32, n int)
+
+//go:noescape
+func winSubRVV(d, a, s, w *float32, n int)
+
+//go:noescape
+func winSubRevRVV(d, a, s, w *float32, n int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		if s == 1 {
@@ -144,6 +153,24 @@ func dspInit() {
 	sbrSmoothRow = func(dst, r0, r1, r2, r3, r4 []float32) {
 		if n := len(dst); n > 0 {
 			sbrSmoothRowRVV(&dst[0], &r0[:n][0], &r1[:n][0], &r2[:n][0], &r3[:n][0], &r4[:n][0], &sbrHSmooth[0], n)
+		}
+	}
+
+	winAdd = func(d, a, s, w []float32) {
+		if n := len(d); n > 0 {
+			winAddRVV(&d[0], &a[:n][0], &s[:n][0], &w[:n][0], n)
+		}
+	}
+
+	winSub = func(d, a, s, w []float32) {
+		if n := len(d); n > 0 {
+			winSubRVV(&d[0], &a[:n][0], &s[:n][0], &w[:n][0], n)
+		}
+	}
+
+	winSubRev = func(d, a, s, w []float32) {
+		if n := len(d); n > 0 {
+			winSubRevRVV(&d[0], &a[:n][0], &s[:n][0], &w[:n][0], n)
 		}
 	}
 }

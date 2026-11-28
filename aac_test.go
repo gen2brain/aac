@@ -935,3 +935,50 @@ func TestExp2Tables(t *testing.T) {
 		}
 	}
 }
+
+func (t *imdct) transform(out, in []float32) {
+	m := t.m
+	h := m / 2
+	u := t.u[:m]
+	out = out[:2*m]
+
+	t.dct4(u, in)
+
+	for n := range h {
+		out[n] = u[n+h]
+	}
+	for n := h; n < 3*h; n++ {
+		out[n] = -u[3*h-1-n]
+	}
+	for n := 3 * h; n < 2*m; n++ {
+		out[n] = -u[n-3*h]
+	}
+}
+
+func TestWindowKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(29, 30))
+	fv := func(n int) []float32 {
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = float32(rng.Float64()*2 - 1)
+		}
+		return v
+	}
+
+	for n := 1; n <= 1024; n++ {
+		a, s, w := fv(n), fv(n), fv(n)
+		for _, k := range []struct {
+			name     string
+			asm, ref func(d, a, s, w []float32)
+		}{{"add", winAdd, winAddGo}, {"sub", winSub, winSubGo}, {"subrev", winSubRev, winSubRevGo}} {
+			got, want := make([]float32, n), make([]float32, n)
+			k.asm(got, a, s, w)
+			k.ref(want, a, s, w)
+			for i := range want {
+				if d := math.Abs(float64(got[i] - want[i])); runtime.GOARCH == "amd64" && d != 0 || d > 1e-6 {
+					t.Fatalf("%s n=%d index %d: %v, want %v", k.name, n, i, got[i], want[i])
+				}
+			}
+		}
+	}
+}

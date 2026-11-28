@@ -287,22 +287,3 @@ func dct4PostGo(u, re, im, tr, ti []float32) {
 		u[m-1-2*q] = re[q]*s + im[q]*c
 	}
 }
-
-func (t *imdct) transform(out, in []float32) {
-	m := t.m
-	h := m / 2
-	u := t.u[:m]
-	out = out[:2*m]
-
-	t.dct4(u, in)
-
-	for n := range h {
-		out[n] = u[n+h]
-	}
-	for n := h; n < 3*h; n++ {
-		out[n] = -u[3*h-1-n]
-	}
-	for n := 3 * h; n < 2*m; n++ {
-		out[n] = -u[n-3*h]
-	}
-}

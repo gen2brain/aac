@@ -982,3 +982,82 @@ smooth:
 	SUB     X18, X17
 	BNEZ    X17, smooth
 	RET
+
+// func winAddRVV(d, a, s, w *float32, n int)
+TEXT ·winAddRVV(SB), NOSPLIT, $0-40
+	MOV d+0(FP), X10
+	MOV a+8(FP), X11
+	MOV s+16(FP), X12
+	MOV w+24(FP), X13
+	MOV n+32(FP), X14
+
+winAdd:
+	VSETVLI X14, E32, M1, TA, MA, X15
+	VLE32V  (X12), V0
+	VLE32V  (X13), V1
+	VLE32V  (X11), V2
+	VFMULVV V1, V0, V0
+	VFADDVV V0, V2, V2
+	VSE32V  V2, (X10)
+	SLLI    $2, X15, X5
+	ADD     X5, X10
+	ADD     X5, X11
+	ADD     X5, X12
+	ADD     X5, X13
+	SUB     X15, X14
+	BNEZ    X14, winAdd
+	RET
+
+// func winSubRVV(d, a, s, w *float32, n int)
+TEXT ·winSubRVV(SB), NOSPLIT, $0-40
+	MOV d+0(FP), X10
+	MOV a+8(FP), X11
+	MOV s+16(FP), X12
+	MOV w+24(FP), X13
+	MOV n+32(FP), X14
+
+winSub:
+	VSETVLI X14, E32, M1, TA, MA, X15
+	VLE32V  (X12), V0
+	VLE32V  (X13), V1
+	VLE32V  (X11), V2
+	VFMULVV V1, V0, V0
+	VFSUBVV V0, V2, V2
+	VSE32V  V2, (X10)
+	SLLI    $2, X15, X5
+	ADD     X5, X10
+	ADD     X5, X11
+	ADD     X5, X12
+	ADD     X5, X13
+	SUB     X15, X14
+	BNEZ    X14, winSub
+	RET
+
+// func winSubRevRVV(d, a, s, w *float32, n int)
+TEXT ·winSubRevRVV(SB), NOSPLIT, $0-40
+	MOV  d+0(FP), X10
+	MOV  a+8(FP), X11
+	MOV  s+16(FP), X12
+	MOV  w+24(FP), X13
+	MOV  n+32(FP), X14
+	SLLI $2, X14, X5
+	ADD  X5, X12
+	ADDI $-4, X12
+	MOV  $-4, X7
+
+winSubRev:
+	VSETVLI X14, E32, M1, TA, MA, X15
+	VLSE32V (X12), X7, V0
+	VLE32V  (X13), V1
+	VLE32V  (X11), V2
+	VFMULVV V1, V0, V0
+	VFSUBVV V0, V2, V2
+	VSE32V  V2, (X10)
+	SLLI    $2, X15, X5
+	ADD     X5, X10
+	ADD     X5, X11
+	SUB     X5, X12
+	ADD     X5, X13
+	SUB     X15, X14
+	BNEZ    X14, winSubRev
+	RET

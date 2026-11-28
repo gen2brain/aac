@@ -887,3 +887,68 @@ smooth:
 	SUBS   $1, R7
 	BNE    smooth
 	RET
+
+// func winAddNEON(d, a, s, w *float32, n int)
+TEXT ·winAddNEON(SB), NOSPLIT, $0-40
+	MOVD d+0(FP), R0
+	MOVD a+8(FP), R1
+	MOVD s+16(FP), R2
+	MOVD w+24(FP), R3
+	MOVD n+32(FP), R4
+	LSR  $2, R4
+
+winAdd:
+	VLD1.P 16(R2), [V0.S4]
+	VLD1.P 16(R3), [V1.S4]
+	VLD1.P 16(R1), [V2.S4]
+	VFMUL  V1.S4, V0.S4, V0.S4
+	VFADD  V0.S4, V2.S4, V2.S4
+	VST1.P [V2.S4], 16(R0)
+	SUBS   $1, R4
+	BNE    winAdd
+	RET
+
+// func winSubNEON(d, a, s, w *float32, n int)
+TEXT ·winSubNEON(SB), NOSPLIT, $0-40
+	MOVD d+0(FP), R0
+	MOVD a+8(FP), R1
+	MOVD s+16(FP), R2
+	MOVD w+24(FP), R3
+	MOVD n+32(FP), R4
+	LSR  $2, R4
+
+winSub:
+	VLD1.P 16(R2), [V0.S4]
+	VLD1.P 16(R3), [V1.S4]
+	VLD1.P 16(R1), [V2.S4]
+	VFMUL  V1.S4, V0.S4, V0.S4
+	VFSUB  V0.S4, V2.S4, V2.S4
+	VST1.P [V2.S4], 16(R0)
+	SUBS   $1, R4
+	BNE    winSub
+	RET
+
+// func winSubRevNEON(d, a, s, w *float32, n int)
+TEXT ·winSubRevNEON(SB), NOSPLIT, $0-40
+	MOVD d+0(FP), R0
+	MOVD a+8(FP), R1
+	MOVD s+16(FP), R2
+	MOVD w+24(FP), R3
+	MOVD n+32(FP), R4
+	ADD  R4<<2, R2, R2
+	SUB  $16, R2
+	LSR  $2, R4
+
+winSubRev:
+	VLD1   (R2), [V0.S4]
+	VREV64 V0.S4, V0.S4
+	VEXT   $8, V0.B16, V0.B16, V0.B16
+	VLD1.P 16(R3), [V1.S4]
+	VLD1.P 16(R1), [V2.S4]
+	VFMUL  V1.S4, V0.S4, V0.S4
+	VFSUB  V0.S4, V2.S4, V2.S4
+	VST1.P [V2.S4], 16(R0)
+	SUB    $16, R2
+	SUBS   $1, R4
+	BNE    winSubRev
+	RET

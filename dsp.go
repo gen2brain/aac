@@ -5,6 +5,9 @@ var (
 	fftRadix4 = fftRadix4Go
 	dct4Pre   = dct4PreGo
 	dct4Post  = dct4PostGo
+	winAdd    = winAddGo
+	winSub    = winSubGo
+	winSubRev = winSubRevGo
 
 	qmfAnaWindow = qmfAnaWindowGo
 	qmfSynWindow = qmfSynWindowGo

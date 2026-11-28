@@ -194,87 +194,78 @@ func (d *Decoder) applyTNS(info *icsInfo, tns *tnsData, spec []float32) {
 
 func (d *Decoder) filterbank(info *icsInfo, ch *channel) {
 	n, sw := d.frame, d.frame/8
-	mid := (n - sw) / 2
-	buf := d.buf[:2*n]
+	h := n / 2
+	fs := d.set
 	out, ov := ch.out[:n], ch.overlap[:n]
 	prev, cur := ch.shape, info.shape
-	wl, wr := d.set.long[prev], d.set.long[cur]
-	sl, sr := d.set.short[prev], d.set.short[cur]
+	zero := fs.zero[:n]
 
-	if info.seq == onlyLong {
-		h := n / 2
-		u := buf[:n]
-		d.long.dct4(u, ch.spec[:])
+	if info.seq == eightShort {
+		mid, hs := (n-sw)/2, sw/2
+		buf := d.buf[:2*n]
+		clear(buf)
+		u := d.tmp[:sw]
+		srR := fs.shortR[cur][:sw]
+		for w := range 8 {
+			d.short.dct4(u, ch.spec[w*sw:])
 
-		wl, wr := wl[:n], wr[:n]
-		for i := range h {
-			out[i] = ov[i] + u[h+i]*wl[i]
-			ov[i] = -u[h-1-i] * wr[n-1-i]
+			left := fs.short[cur][:sw]
+			if w == 0 {
+				left = fs.short[prev][:sw]
+			}
+
+			o := buf[mid+sw*w : mid+sw*w+2*sw]
+			winAdd(o[:hs], o[:hs], u[hs:], left[:hs])
+			winSubRev(o[hs:sw], o[hs:sw], u[hs:], left[hs:])
+			winSubRev(o[sw:sw+hs], o[sw:sw+hs], u[:hs], srR[:hs])
+			winSub(o[sw+hs:], o[sw+hs:], u[:hs], srR[hs:])
 		}
-		for i := h; i < n; i++ {
-			out[i] = ov[i] - u[3*h-1-i]*wl[i]
-			ov[i] = -u[i-h] * wr[n-1-i]
-		}
 
+		winAdd(out, ov, buf[:n], fs.ones[:n])
+		copy(ov, buf[n:])
 		ch.shape = cur
 
 		return
 	}
 
+	u := d.buf[:n]
+	d.long.dct4(u, ch.spec[:])
+
+	wl, wr := fs.long[prev][:n], fs.longR[cur][:n]
 	switch info.seq {
-	case longStart, longStop:
-		d.long.transform(buf, ch.spec[:])
-
-		if info.seq == longStop {
-			copy(out[:mid], ov[:mid])
-			for i := range sw {
-				out[mid+i] = ov[mid+i] + buf[mid+i]*sl[i]
-			}
-			for i := mid + sw; i < n; i++ {
-				out[i] = ov[i] + buf[i]
-			}
-		} else {
-			for i := range n {
-				out[i] = ov[i] + buf[i]*wl[i]
-			}
-		}
-
-		if info.seq == longStart {
-			copy(ov[:mid], buf[n:n+mid])
-			for i := range sw {
-				ov[mid+i] = buf[n+mid+i] * sr[sw-1-i]
-			}
-			clear(ov[mid+sw:])
-		} else {
-			for i := range n {
-				ov[i] = buf[n+i] * wr[n-1-i]
-			}
-		}
-
-	case eightShort:
-		tmp := d.tmp[:2*sw]
-		clear(buf)
-
-		for w := range 8 {
-			d.short.transform(tmp, ch.spec[w*sw:])
-
-			left := sr
-			if w == 0 {
-				left = sl
-			}
-
-			o := buf[mid+sw*w:]
-			for i := range sw {
-				o[i] += tmp[i] * left[i]
-				o[sw+i] += tmp[sw+i] * sr[sw-1-i]
-			}
-		}
-
-		for i := range n {
-			out[i] = ov[i] + buf[i]
-		}
-		copy(ov, buf[n:])
+	case longStart:
+		wr = fs.startR[cur][:n]
+	case longStop:
+		wl = fs.stop[prev][:n]
 	}
 
+	winAdd(out[:h], ov[:h], u[h:], wl[:h])
+	winSubRev(out[h:], ov[h:], u[h:], wl[h:])
+	winSubRev(ov[:h], zero[:h], u[:h], wr[:h])
+	winSub(ov[h:], zero[h:], u[:h], wr[h:])
 	ch.shape = cur
+}
+
+func winAddGo(d, a, s, w []float32) {
+	n := len(d)
+	a, s, w = a[:n], s[:n], w[:n]
+	for i := range d {
+		d[i] = a[i] + s[i]*w[i]
+	}
+}
+
+func winSubGo(d, a, s, w []float32) {
+	n := len(d)
+	a, s, w = a[:n], s[:n], w[:n]
+	for i := range d {
+		d[i] = a[i] - s[i]*w[i]
+	}
+}
+
+func winSubRevGo(d, a, s, w []float32) {
+	n := len(d)
+	a, s, w = a[:n], s[:n], w[:n]
+	for i := range d {
+		d[i] = a[i] - s[n-1-i]*w[i]
+	}
 }

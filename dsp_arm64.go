@@ -56,6 +56,15 @@ func sbrCovNEON(cov *float64, x *complex64, n, lf int)
 //go:noescape
 func sbrSmoothRowNEON(dst, r0, r1, r2, r3, r4, h *float32, n int)
 
+//go:noescape
+func winAddNEON(d, a, s, w *float32, n int)
+
+//go:noescape
+func winSubNEON(d, a, s, w *float32, n int)
+
+//go:noescape
+func winSubRevNEON(d, a, s, w *float32, n int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		switch {
@@ -183,6 +192,36 @@ func dspInit() {
 		}
 		if n < len(dst) {
 			sbrSmoothRowGo(dst[n:], r0[n:], r1[n:], r2[n:], r3[n:], r4[n:])
+		}
+	}
+
+	winAdd = func(d, a, s, w []float32) {
+		n := len(d) &^ 3
+		if n > 0 {
+			winAddNEON(&d[0], &a[:n][0], &s[:n][0], &w[:n][0], n)
+		}
+		if n < len(d) {
+			winAddGo(d[n:], a[n:], s[n:], w[n:])
+		}
+	}
+
+	winSub = func(d, a, s, w []float32) {
+		n := len(d) &^ 3
+		if n > 0 {
+			winSubNEON(&d[0], &a[:n][0], &s[:n][0], &w[:n][0], n)
+		}
+		if n < len(d) {
+			winSubGo(d[n:], a[n:], s[n:], w[n:])
+		}
+	}
+
+	winSubRev = func(d, a, s, w []float32) {
+		n, m := len(d)&^3, len(d)
+		if n > 0 {
+			winSubRevNEON(&d[0], &a[:n][0], &s[m-n : m][0], &w[:n][0], n)
+		}
+		if n < m {
+			winSubRevGo(d[n:], a[n:], s[:m-n], w[n:])
 		}
 	}
 }

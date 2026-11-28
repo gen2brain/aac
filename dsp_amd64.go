@@ -58,6 +58,15 @@ func sbrCovAVX2(cov *float64, x *complex64, n, lf int)
 func sbrSmoothRowAVX2(dst, r0, r1, r2, r3, r4, h *float32, n int)
 
 //go:noescape
+func winAddAVX2(d, a, s, w *float32, n int)
+
+//go:noescape
+func winSubAVX2(d, a, s, w *float32, n int)
+
+//go:noescape
+func winSubRevAVX2(d, a, s, w *float32, n int)
+
+//go:noescape
 func dct4PreAVX2(re, im, in, tr, ti *float32, m int)
 
 //go:noescape
@@ -172,6 +181,36 @@ func dspInit() {
 		}
 		if n < len(l) {
 			psMixRowGo(l[n:], r[n:], s[n:], d[n:], hf[n:], hd[n:], t)
+		}
+	}
+
+	winAdd = func(d, a, s, w []float32) {
+		n := len(d) &^ 3
+		if n > 0 {
+			winAddAVX2(&d[0], &a[:n][0], &s[:n][0], &w[:n][0], n)
+		}
+		if n < len(d) {
+			winAddGo(d[n:], a[n:], s[n:], w[n:])
+		}
+	}
+
+	winSub = func(d, a, s, w []float32) {
+		n := len(d) &^ 3
+		if n > 0 {
+			winSubAVX2(&d[0], &a[:n][0], &s[:n][0], &w[:n][0], n)
+		}
+		if n < len(d) {
+			winSubGo(d[n:], a[n:], s[n:], w[n:])
+		}
+	}
+
+	winSubRev = func(d, a, s, w []float32) {
+		n, m := len(d)&^3, len(d)
+		if n > 0 {
+			winSubRevAVX2(&d[0], &a[:n][0], &s[m-n : m][0], &w[:n][0], n)
+		}
+		if n < m {
+			winSubRevGo(d[n:], a[n:], s[:m-n], w[n:])
 		}
 	}
 

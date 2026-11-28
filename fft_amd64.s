@@ -1177,3 +1177,119 @@ smooth:
 
 	VZEROUPPER
 	RET
+
+// func winAddAVX2(d, a, s, w *float32, n int)
+TEXT ·winAddAVX2(SB), NOSPLIT, $0-40
+	MOVQ d+0(FP), DI
+	MOVQ a+8(FP), SI
+	MOVQ s+16(FP), DX
+	MOVQ w+24(FP), R8
+	MOVQ n+32(FP), CX
+	MOVQ CX, BX
+	SHRQ $3, CX
+	JZ   winadd4
+
+winadd8:
+	VMOVUPS (DX), Y0
+	VMULPS  (R8), Y0, Y0
+	VMOVUPS (SI), Y1
+	VADDPS  Y0, Y1, Y1
+	VMOVUPS Y1, (DI)
+	ADDQ    $32, DI
+	ADDQ    $32, SI
+	ADDQ    $32, DX
+	ADDQ    $32, R8
+	DECQ    CX
+	JNZ     winadd8
+
+winadd4:
+	TESTQ   $4, BX
+	JZ      winadddone
+	VMOVUPS (DX), X0
+	VMULPS  (R8), X0, X0
+	VMOVUPS (SI), X1
+	VADDPS  X0, X1, X1
+	VMOVUPS X1, (DI)
+
+winadddone:
+	VZEROUPPER
+	RET
+
+// func winSubAVX2(d, a, s, w *float32, n int)
+TEXT ·winSubAVX2(SB), NOSPLIT, $0-40
+	MOVQ d+0(FP), DI
+	MOVQ a+8(FP), SI
+	MOVQ s+16(FP), DX
+	MOVQ w+24(FP), R8
+	MOVQ n+32(FP), CX
+	MOVQ CX, BX
+	SHRQ $3, CX
+	JZ   winsub4
+
+winsub8:
+	VMOVUPS (DX), Y0
+	VMULPS  (R8), Y0, Y0
+	VMOVUPS (SI), Y1
+	VSUBPS  Y0, Y1, Y1
+	VMOVUPS Y1, (DI)
+	ADDQ    $32, DI
+	ADDQ    $32, SI
+	ADDQ    $32, DX
+	ADDQ    $32, R8
+	DECQ    CX
+	JNZ     winsub8
+
+winsub4:
+	TESTQ   $4, BX
+	JZ      winsubdone
+	VMOVUPS (DX), X0
+	VMULPS  (R8), X0, X0
+	VMOVUPS (SI), X1
+	VSUBPS  X0, X1, X1
+	VMOVUPS X1, (DI)
+
+winsubdone:
+	VZEROUPPER
+	RET
+
+// func winSubRevAVX2(d, a, s, w *float32, n int)
+TEXT ·winSubRevAVX2(SB), NOSPLIT, $0-40
+	MOVQ d+0(FP), DI
+	MOVQ a+8(FP), SI
+	MOVQ s+16(FP), DX
+	MOVQ w+24(FP), R8
+	MOVQ n+32(FP), CX
+	MOVQ CX, BX
+	SHRQ $3, CX
+	LEAQ    -32(DX)(BX*4), DX
+	VMOVDQU reverse8<>(SB), Y15
+	TESTQ   CX, CX
+	JZ      winrev4
+
+winrev8:
+	VMOVUPS (DX), Y0
+	VPERMPS Y0, Y15, Y0
+	VMULPS  (R8), Y0, Y0
+	VMOVUPS (SI), Y1
+	VSUBPS  Y0, Y1, Y1
+	VMOVUPS Y1, (DI)
+	ADDQ    $32, DI
+	ADDQ    $32, SI
+	SUBQ    $32, DX
+	ADDQ    $32, R8
+	DECQ    CX
+	JNZ     winrev8
+
+winrev4:
+	TESTQ     $4, BX
+	JZ        winrevdone
+	VMOVUPS   16(DX), X0
+	VPERMILPS $0x1b, X0, X0
+	VMULPS    (R8), X0, X0
+	VMOVUPS   (SI), X1
+	VSUBPS    X0, X1, X1
+	VMOVUPS   X1, (DI)
+
+winrevdone:
+	VZEROUPPER
+	RET

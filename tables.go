@@ -2,6 +2,7 @@ package aac
 
 import (
 	"math"
+	"slices"
 	"sync"
 )
 
@@ -52,6 +53,12 @@ var (
 type frameSet struct {
 	long     [2][]float32
 	short    [2][]float32
+	longR    [2][]float32
+	shortR   [2][]float32
+	startR   [2][]float32
+	stop     [2][]float32
+	zero     []float32
+	ones     []float32
 	swbLong  [13][]uint16
 	swbShort [13][]uint16
 }
@@ -114,6 +121,29 @@ func initTables() {
 			sineWindow(fs.short[0])
 			kbdWindow(fs.long[1], 4)
 			kbdWindow(fs.short[1], 6)
+
+			sw, mid := frame/8, (frame-frame/8)/2
+			fs.zero, fs.ones = make([]float32, frame), make([]float32, frame)
+			for i := range fs.ones {
+				fs.ones[i] = 1
+			}
+			for shape := range 2 {
+				fs.longR[shape] = slices.Clone(fs.long[shape])
+				slices.Reverse(fs.longR[shape])
+				fs.shortR[shape] = slices.Clone(fs.short[shape])
+				slices.Reverse(fs.shortR[shape])
+
+				start, stop := make([]float32, frame), make([]float32, frame)
+				for i := range mid {
+					start[i] = 1
+				}
+				copy(start[mid:], fs.shortR[shape])
+				copy(stop[mid:], fs.short[shape])
+				for i := mid + sw; i < frame; i++ {
+					stop[i] = 1
+				}
+				fs.startR[shape], fs.stop[shape] = start, stop
+			}
 
 			for r := range swbOffsetLong {
 				fs.swbLong[r] = truncateSWB(swbOffsetLong[r], uint16(frame))
