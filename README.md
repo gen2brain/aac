@@ -56,9 +56,14 @@ Decoding speed on one core, in multiples of realtime:
 | Banana Pi BPI-F3, RVV           |       215 |     67 |     85 |        69 |
 | Banana Pi BPI-F3, FFmpeg 6.1    |        83 |     39 |     34 |        33 |
 
-### Credits
+### License
 
+MIT, in [LICENSE](LICENSE).
 The Huffman codebooks and scalefactor band tables are generated from the data files of
 [miniaac](https://buffering.party/software/miniaac/) (0BSD).
 The SBR and PS tables (QMF prototype, Huffman codebooks, noise table, hybrid filters) are generated from
-[oxideav-aac](https://github.com/OxideAV/oxideav-aac) (MIT, Copyright (c) 2026 Karpelès Lab Inc.).
+[oxideav-aac](https://github.com/OxideAV/oxideav-aac) (MIT) and carry its notice.
+
+This software implements an AAC decoder. It gives you no special rights on the AAC patents. AAC,
+HE-AAC and HE-AAC v2 are covered by patents licensed through Via LA and by other holders; if you
+distribute or use this software you may need a license from them.
