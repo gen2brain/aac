@@ -27,8 +27,8 @@ type Config struct {
 	// ExtSampleRate is the output sampling rate with SBR.
 	ExtSampleRate int
 
-	sfIndex int
-	pce     *pce
+	pce   *pce
+	noSBR bool
 }
 
 type pceElem struct {
@@ -171,7 +171,7 @@ func ParseConfig(asc []byte) (Config, error) {
 	var err error
 
 	c.ObjectType = readAOT(&br)
-	if c.SampleRate, c.sfIndex, err = readRate(&br); err != nil {
+	if c.SampleRate, _, err = readRate(&br); err != nil {
 		return c, err
 	}
 	c.ChannelConfig = int(br.read(4))
@@ -225,7 +225,9 @@ func ParseConfig(asc []byte) (Config, error) {
 	if ext != aotSBR && br.left() >= 16 {
 		if br.read(11) == 0x2b7 {
 			if readAOT(&br) == aotSBR {
-				if c.SBR = br.bit(); c.SBR {
+				c.SBR = br.bit()
+				c.noSBR = !c.SBR
+				if c.SBR {
 					if c.ExtSampleRate, _, err = readRate(&br); err != nil {
 						return c, err
 					}
@@ -286,11 +288,11 @@ func ParseADTS(b []byte) (ADTSHeader, error) {
 
 	c := &h.Config
 	c.ObjectType = int(br.read(2)) + 1
-	c.sfIndex = int(br.read(4))
-	if c.sfIndex >= len(sampleRates) {
+	sf := int(br.read(4))
+	if sf >= len(sampleRates) {
 		return h, ErrInvalid
 	}
-	c.SampleRate = sampleRates[c.sfIndex]
+	c.SampleRate = sampleRates[sf]
 	br.read(1)
 	c.ChannelConfig = int(br.read(3))
 	c.Channels = configChannels[c.ChannelConfig]

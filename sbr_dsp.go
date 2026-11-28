@@ -374,7 +374,7 @@ func (s *sbrState) parse(br *bitReader, kind int, crc bool, end int) error {
 	return nil
 }
 
-func (s *sbrState) decodeEnvelopes() {
+func (s *sbrState) decodeEnvelopes() error {
 	t := s.tables
 
 	for c := range s.nch {
@@ -462,6 +462,35 @@ func (s *sbrState) decodeEnvelopes() {
 			}
 		}
 
+		maxE, maxQ := 127, 63
+		if g.ampRes {
+			maxE = 63
+		}
+		if s.coupling && c == 1 {
+			maxE, maxQ = 48, 24
+			if g.ampRes {
+				maxE = 24
+			}
+		}
+		for l := range g.numEnv {
+			n := t.nLow
+			if g.freqRes[l] {
+				n = t.nHigh
+			}
+			for _, e := range ch.eAbs[l][:n] {
+				if e < 0 || e > maxE {
+					return ErrInvalid
+				}
+			}
+		}
+		for l := range g.numNoise {
+			for _, q := range ch.qAbs[l][:t.nQ] {
+				if q < 0 || q > maxQ {
+					return ErrInvalid
+				}
+			}
+		}
+
 		last := g.numEnv - 1
 		copy(ch.prevEnv[:], ch.eAbs[last][:])
 		ch.prevEnvHigh = g.freqRes[last]
@@ -471,7 +500,8 @@ func (s *sbrState) decodeEnvelopes() {
 
 	if s.coupling {
 		s.dequantCoupled()
-		return
+
+		return nil
 	}
 
 	for c := range s.nch {
@@ -496,6 +526,8 @@ func (s *sbrState) decodeEnvelopes() {
 			}
 		}
 	}
+
+	return nil
 }
 
 var exp2HalfTab = func() (t [1024]float64) {
@@ -959,16 +991,11 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 		}
 	}
 
-	hsl := 4
-	if h.smoothingMode {
-		hsl = 0
-	}
-
 	i0, iEnd := 2*g.tE[0], 2*g.tE[le]
 	n := iEnd - i0
 
 	gPtr, qPtr := &s.gPtr, &s.qPtr
-	for j := range hsl {
+	for j := range 4 {
 		if ch.haveTail {
 			gPtr[j], qPtr[j] = &ch.gTail[j], &ch.qTail[j]
 		} else {
@@ -988,7 +1015,7 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 
 	for c := range n {
 		l := env(i0 + c)
-		gPtr[c+hsl], qPtr[c+hsl] = &gBoost[l], &qBoost[l]
+		gPtr[c+4], qPtr[c+4] = &gBoost[l], &qBoost[l]
 	}
 
 	y := &ch.ys[ch.yi]
@@ -1025,9 +1052,9 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 		switch {
 		case quiet:
 			qRow = s.zero[:m]
-		case hsl != 0:
+		case !h.smoothingMode:
 			gRow, qRow = s.gRow[:m], s.qRow[:m]
-			gp, qp := gPtr[c:c+hsl+1], qPtr[c:c+hsl+1]
+			gp, qp := gPtr[c:c+5], qPtr[c:c+5]
 			sbrSmoothRow(gRow, gp[4][:m], gp[3][:m], gp[2][:m], gp[1][:m], gp[0][:m])
 			sbrSmoothRow(qRow, qp[4][:m], qp[3][:m], qp[2][:m], qp[1][:m], qp[0][:m])
 			if sines[l] {
@@ -1063,12 +1090,10 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 		ch.indexSine = (fSine + 1) % 4
 	}
 
-	if hsl > 0 {
-		for j := range hsl {
-			ch.gTail[j], ch.qTail[j] = *gPtr[n+j], *qPtr[n+j]
-		}
-		ch.haveTail = true
+	for j := range 4 {
+		ch.gTail[j], ch.qTail[j] = *gPtr[n+j], *qPtr[n+j]
 	}
+	ch.haveTail = true
 
 	ch.sIndexPrev = sIndex[le-1]
 	ch.envKxPrev = kx

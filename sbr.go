@@ -508,7 +508,14 @@ func newSBRTables(fs int, h *sbrHeader) (*sbrTables, error) {
 		t.k2 = min(t.k2, 64)
 	}
 
-	if t.k2 <= t.k0 {
+	maxBands := 32
+	switch {
+	case fs <= 32000:
+		maxBands = 48
+	case fs <= 44100:
+		maxBands = 35
+	}
+	if t.k2 <= t.k0 || t.k2-t.k0 > maxBands {
 		return nil, ErrInvalid
 	}
 

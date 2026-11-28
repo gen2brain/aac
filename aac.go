@@ -68,6 +68,7 @@ type Decoder struct {
 
 	cces    []*cce
 	ncce    int
+	cceSeen uint16
 	cceChan [16]*channel
 
 	sbrOn   bool
@@ -101,17 +102,25 @@ var defaultSlots = [15][]slot{
 // NewDecoder returns a decoder for the stream c describes.
 func NewDecoder(c Config) (*Decoder, error) {
 	switch {
+	case c.SampleRate <= 0 || c.ChannelConfig < 0:
+		return nil, ErrInvalid
 	case c.ObjectType != aotLC:
 		return nil, ErrUnsupported
-	case c.PS && c.Channels != 1:
+	case c.ChannelConfig >= len(defaultSlots) || c.ChannelConfig != 0 && defaultSlots[c.ChannelConfig] == nil:
+		return nil, ErrUnsupported
+	}
+
+	channels := configChannels[c.ChannelConfig]
+	if c.pce != nil {
+		channels = c.pce.channels()
+	}
+
+	switch {
+	case c.PS && channels != 1:
 		return nil, ErrUnsupported
 	case c.SBR && c.ExtSampleRate != 2*c.SampleRate && c.ExtSampleRate != c.SampleRate:
 		return nil, ErrUnsupported
 	case c.FrameLength != 1024 && c.FrameLength != 960:
-		return nil, ErrUnsupported
-	case c.sfIndex < 0 || c.sfIndex >= len(sampleRates):
-		return nil, ErrInvalid
-	case c.ChannelConfig >= len(defaultSlots) || c.ChannelConfig != 0 && defaultSlots[c.ChannelConfig] == nil:
 		return nil, ErrUnsupported
 	}
 
@@ -120,7 +129,7 @@ func NewDecoder(c Config) (*Decoder, error) {
 
 	d := &Decoder{
 		cfg:     c,
-		sfIndex: c.sfIndex,
+		sfIndex: rateIndex(c.SampleRate),
 		frame:   c.FrameLength,
 		set:     frameSetFor(c.FrameLength),
 		long:    newIMDCT(2*c.FrameLength, 1.0/(float64(c.FrameLength)*32768)),
@@ -131,7 +140,7 @@ func NewDecoder(c Config) (*Decoder, error) {
 	if c.pce != nil {
 		d.setPCE(c.pce)
 	} else {
-		d.setSlots(defaultSlots[c.ChannelConfig], c.Channels)
+		d.setSlots(defaultSlots[c.ChannelConfig], channels)
 	}
 
 	d.sbrOn = c.SBR || c.PS
@@ -409,7 +418,7 @@ func (d *Decoder) DecodeADTS(dst []float32, frame []byte) ([]float32, error) {
 		return dst, err
 	}
 
-	if h.Config.ObjectType != d.cfg.ObjectType || h.Config.sfIndex != d.sfIndex || h.Config.ChannelConfig != d.cfg.ChannelConfig {
+	if h.Config.ObjectType != d.cfg.ObjectType || rateIndex(h.Config.SampleRate) != d.sfIndex || h.Config.ChannelConfig != d.cfg.ChannelConfig {
 		return dst, ErrInvalid
 	}
 
@@ -473,7 +482,7 @@ func (d *Decoder) decodeBlock(br *bitReader) error {
 	start := br.pos()
 	clear(d.used)
 	clear(d.done)
-	d.ncce = 0
+	d.ncce, d.cceSeen = 0, 0
 	for _, s := range d.sbr {
 		if s != nil {
 			s.valid = false
@@ -573,7 +582,7 @@ func (d *Decoder) decodeBlock(br *bitReader) error {
 			}
 
 			if d.sbrOn {
-				d.applySBR()
+				return d.applySBR()
 			}
 
 			return nil
@@ -597,12 +606,8 @@ func (d *Decoder) decodeSCE(br *bitReader, c, kind, tag int) error {
 		return err
 	}
 
-	for g := range s.info.numGroups {
-		for b := range s.info.maxSFB {
-			if s.cb[g][b] == intensityHCB || s.cb[g][b] == intensityHCB2 {
-				return ErrInvalid
-			}
-		}
+	if hasIntensity(s) {
+		return ErrInvalid
 	}
 
 	d.noise(s, ch.spec[:], nil, nil)
@@ -649,6 +654,9 @@ func (d *Decoder) decodeCPE(br *bitReader, cs [2]int, tag int) error {
 	}
 	if err := d.readICS(br, r, common, cr.spec[:]); err != nil {
 		return err
+	}
+	if hasIntensity(l) {
+		return ErrInvalid
 	}
 
 	if msPresent == 0 {
@@ -707,7 +715,7 @@ func (d *Decoder) sbrState(slot int) *sbrState {
 }
 
 func (d *Decoder) decodeSBR(br *bitReader, slot, kind int, crc bool, end int) error {
-	if kind == elemLFE {
+	if kind == elemLFE || !d.sbrOn && d.cfg.noSBR {
 		return nil
 	}
 
@@ -731,7 +739,7 @@ func (d *Decoder) decodeSBR(br *bitReader, slot, kind int, crc bool, end int) er
 	return nil
 }
 
-func (d *Decoder) applySBR() {
+func (d *Decoder) applySBR() error {
 	for i, sl := range d.slots {
 		s := d.sbrState(i)
 		n := 1
@@ -742,8 +750,8 @@ func (d *Decoder) applySBR() {
 		if s.valid {
 			if s.nch != n {
 				s.valid = false
-			} else {
-				s.decodeEnvelopes()
+			} else if err := s.decodeEnvelopes(); err != nil {
+				return err
 			}
 		}
 
@@ -766,6 +774,8 @@ func (d *Decoder) applySBR() {
 
 		s.reset = false
 	}
+
+	return nil
 }
 
 func interleave2Go(dst, a, b []float32) {

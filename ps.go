@@ -211,7 +211,6 @@ func (p *psState) configure(is34 bool) {
 		h.split, h.off, h.nb = 3, 10, 71
 		h.q = [5]int{8, 2, 2}
 	}
-	h.hist = [5][psLookahead]complex64{}
 
 	protos := [][13]float32{psG0Q8, psG12Q2, psG12Q2}
 	if is34 {
@@ -318,6 +317,9 @@ func (p *psState) parse(data []byte, bits int) (bool, error) {
 	if f.class {
 		for e := range f.numEnv {
 			f.border[e] = int(br.read(5))
+			if e > 0 && f.border[e] < f.border[e-1] {
+				return false, ErrInvalid
+			}
 		}
 	}
 
@@ -666,7 +668,9 @@ func (p *psState) hybridAnalysis(x *[sbrMaxSlots + psLookahead][64]complex64, lf
 				p.s[n][dst] += v
 			}
 		}
+	}
 
+	for b := range h.hist {
 		for j := range psLookahead {
 			h.hist[b][j] = x[lf-psLookahead+j][b]
 		}

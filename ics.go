@@ -129,7 +129,9 @@ func (d *Decoder) readICS(br *bitReader, s *ics, commonWindow bool, spec []float
 
 	s.tnsPresent = br.bit()
 	if s.tnsPresent {
-		readTNS(br, s)
+		if err := readTNS(br, s); err != nil {
+			return err
+		}
 	}
 
 	if br.bit() {
@@ -270,7 +272,7 @@ func readScalefactors(br *bitReader, s *ics) error {
 	return nil
 }
 
-func readTNS(br *bitReader, s *ics) {
+func readTNS(br *bitReader, s *ics) error {
 	info := &s.info
 
 	nBits, lBits, oBits, maxOrder := uint(2), uint(6), uint(5), 12
@@ -293,6 +295,9 @@ func readTNS(br *bitReader, s *ics) {
 			if flt.order == 0 {
 				continue
 			}
+			if flt.order > maxOrder {
+				return ErrInvalid
+			}
 
 			flt.direction = br.bit()
 			compress := int(br.read(1))
@@ -314,8 +319,6 @@ func readTNS(br *bitReader, s *ics) {
 				}
 			}
 
-			flt.order = min(flt.order, maxOrder)
-
 			var a, tmp [32]float64
 			for m := 1; m <= flt.order; m++ {
 				for i := 1; i < m; i++ {
@@ -332,6 +335,8 @@ func readTNS(br *bitReader, s *ics) {
 			}
 		}
 	}
+
+	return nil
 }
 
 func specSign(v, signs int32, sh uint32) int32 {

@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -1075,6 +1076,52 @@ func TestConcurrentDecoders(t *testing.T) {
 	for range 4 * len(names) {
 		if err := <-errs; err != nil {
 			t.Error(err)
+		}
+	}
+}
+
+func TestNewDecoderConfig(t *testing.T) {
+	data, err := os.ReadFile("testdata/lc_44100.aac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _, err := decodeADTS(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dec, err := NewDecoder(Config{ObjectType: 2, SampleRate: 44100, ChannelConfig: 2, Channels: 1, FrameLength: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []float32
+	for len(data) > 0 {
+		h, err := ParseADTS(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err = dec.DecodeADTS(got, data[:h.FrameLength]); err != nil {
+			t.Fatal(err)
+		}
+		data = data[h.FrameLength:]
+	}
+	if !slices.Equal(got, want) || dec.Config().Channels != 2 {
+		t.Fatalf("hand-built config: %d samples, %d channels", len(got), dec.Config().Channels)
+	}
+
+	for _, tc := range []struct {
+		c    Config
+		want error
+	}{
+		{Config{ObjectType: 2, SampleRate: 0, ChannelConfig: 2, FrameLength: 1024}, ErrInvalid},
+		{Config{ObjectType: 2, SampleRate: 44100, ChannelConfig: -1, FrameLength: 1024}, ErrInvalid},
+		{Config{ObjectType: 1, SampleRate: 44100, ChannelConfig: 2, FrameLength: 1024}, ErrUnsupported},
+		{Config{ObjectType: 2, SampleRate: 44100, ChannelConfig: 8, FrameLength: 1024}, ErrUnsupported},
+		{Config{ObjectType: 2, SampleRate: 44100, ChannelConfig: 2, FrameLength: 512}, ErrUnsupported},
+		{Config{ObjectType: 2, SampleRate: 44100, ChannelConfig: 2, FrameLength: 1024, PS: true}, ErrUnsupported},
+	} {
+		if _, err := NewDecoder(tc.c); !errors.Is(err, tc.want) {
+			t.Errorf("%+v: %v, want %v", tc.c, err, tc.want)
 		}
 	}
 }

@@ -476,12 +476,16 @@ func decodeConformance(path string) ([]float32, int, error) {
 		}
 	}
 
-	nch := d.Config().Channels
+	oc := d.Config()
+	nch, rate := oc.Channels, int64(oc.SampleRate)
+	if oc.ExtSampleRate != 0 {
+		rate = int64(oc.ExtSampleRate)
+	}
 	frames := int64(len(pcm) / nch)
-	start := min(tr.skip*int64(c.SampleRate)/int64(max(tr.timescale, 1)), frames)
+	start := min(tr.skip*rate/int64(max(tr.timescale, 1)), frames)
 	end := frames
 	if tr.duration > 0 {
-		end = min(frames, start+tr.duration*int64(c.SampleRate)/int64(max(tr.timescale, 1)))
+		end = min(frames, start+tr.duration*rate/int64(max(tr.timescale, 1)))
 	}
 
 	return pcm[start*int64(nch) : end*int64(nch)], nch, nil

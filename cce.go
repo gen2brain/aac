@@ -23,9 +23,19 @@ var cceScale = [4]float64{1.0905077326652577, 1.189207115002721, math.Sqrt2, 2}
 
 func (d *Decoder) decodeCCE(br *bitReader) error {
 	tag := int(br.read(4))
+	if d.cceSeen&(1<<tag) != 0 {
+		return ErrInvalid
+	}
+	d.cceSeen |= 1 << tag
 
 	if d.ncce == len(d.cces) {
-		d.cces = append(d.cces, &cce{})
+		c := &cce{}
+		for g := range c.gains[0] {
+			for b := range c.gains[0][g] {
+				c.gains[0][g][b] = 1
+			}
+		}
+		d.cces = append(d.cces, c)
 	}
 	c := d.cces[d.ncce]
 	d.ncce++
@@ -56,12 +66,8 @@ func (d *Decoder) decodeCCE(br *bitReader) error {
 	}
 
 	info := &s.info
-	for g := range info.numGroups {
-		for b := range info.maxSFB {
-			if s.cb[g][b] == intensityHCB || s.cb[g][b] == intensityHCB2 {
-				return ErrInvalid
-			}
-		}
+	if hasIntensity(s) {
+		return ErrInvalid
 	}
 
 	d.noise(s, c.spec[:], nil, nil)
@@ -73,11 +79,6 @@ func (d *Decoder) decodeCCE(br *bitReader) error {
 	c.cb = s.cb
 
 	t := &huffTables[0]
-	for g := range info.numGroups {
-		for b := range info.maxSFB {
-			c.gains[0][g][b] = 1
-		}
-	}
 
 	for li := 1; li < lists; li++ {
 		common := true

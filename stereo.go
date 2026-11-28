@@ -2,6 +2,18 @@ package aac
 
 import "math"
 
+func hasIntensity(s *ics) bool {
+	for g := range s.info.numGroups {
+		for b := range s.info.maxSFB {
+			if cb := s.cb[g][b]; cb == intensityHCB || cb == intensityHCB2 {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
 func (d *Decoder) noise(s *ics, spec []float32, left *ics, lspec []float32) {
 	info := &s.info
 
