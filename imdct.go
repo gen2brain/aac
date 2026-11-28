@@ -2,112 +2,102 @@ package aac
 
 import (
 	"math"
-	"math/bits"
 )
 
 type fftStage struct {
-	m int
-	w []float32
+	radix int
+	s     int
+	m     int
+	w     []float32
 }
 
 type fft struct {
 	n      int
-	pos    []uint16
-	radix2 []float32
 	stages []fftStage
+	re, im []float32
 }
 
 func newFFT(n int) *fft {
-	f := &fft{n: n, pos: make([]uint16, n)}
+	f := &fft{n: n, re: make([]float32, n), im: make([]float32, n)}
 
-	size := n
-	if bits.TrailingZeros(uint(n))&1 == 1 {
-		f.radix2 = make([]float32, n)
-		for j := range n / 2 {
-			sn, cs := math.Sincos(2 * math.Pi * float64(j) / float64(n))
-			f.radix2[2*j], f.radix2[2*j+1] = float32(cs), float32(sn)
+	cur, s := n, 1
+	for cur > 1 {
+		r := 4
+		if cur%4 != 0 {
+			r = 2
 		}
-		size = n / 2
-	}
 
-	for ; size >= 8; size /= 4 {
-		m := size / 4
-		st := fftStage{m: m, w: make([]float32, 6*m)}
-		for j := range m {
-			for q := 1; q <= 3; q++ {
-				sn, cs := math.Sincos(2 * math.Pi * float64(j*q) / float64(size))
-				st.w[6*j+2*q-2], st.w[6*j+2*q-1] = float32(cs), float32(sn)
+		m := cur / r
+		st := fftStage{radix: r, s: s, m: m, w: make([]float32, 2*(r-1)*m)}
+		for t := 1; t < r; t++ {
+			for p := range m {
+				sn, cs := math.Sincos(2 * math.Pi * float64(p*t) / float64(cur))
+				st.w[(t-1)*2*m+p], st.w[(t-1)*2*m+m+p] = float32(cs), float32(sn)
 			}
 		}
 		f.stages = append(f.stages, st)
-	}
 
-	re, im := make([]float32, n), make([]float32, n)
-	re[1] = 1
-	f.inverse(re, im)
-	for p := range n {
-		a := math.Atan2(float64(im[p]), float64(re[p]))
-		q := int(math.Round(a*float64(n)/(2*math.Pi))) & (n - 1)
-		f.pos[q] = uint16(p)
+		cur, s = m, s*r
 	}
 
 	return f
 }
 
-func (f *fft) inverse(re, im []float32) {
-	n := f.n
-	re, im = re[:n], im[:n]
-
-	if w := f.radix2; w != nil {
-		h := n / 2
-		ar, ai, br, bi := re[:h], im[:h], re[h:n], im[h:n]
-		w = w[:n]
-		for j := range h {
-			xr, xi := ar[j]-br[j], ai[j]-bi[j]
-			ar[j], ai[j] = ar[j]+br[j], ai[j]+bi[j]
-			wr, wi := w[2*j], w[2*j+1]
-			br[j], bi[j] = xr*wr-xi*wi, xr*wi+xi*wr
-		}
-	}
+func (f *fft) inverse(re, im []float32) ([]float32, []float32) {
+	xr, xi := re[:f.n], im[:f.n]
+	yr, yi := f.re, f.im
 
 	for _, st := range f.stages {
-		m := st.m
-		size := 4 * m
-		w := st.w[:6*m]
-		for s := 0; s < n; s += size {
-			r0, i0 := re[s:s+m], im[s:s+m]
-			r1, i1 := re[s+m:s+2*m], im[s+m:s+2*m]
-			r2, i2 := re[s+2*m:s+3*m], im[s+2*m:s+3*m]
-			r3, i3 := re[s+3*m:s+size], im[s+3*m:s+size]
-			for j := range m {
-				t0r, t0i := r0[j]+r2[j], i0[j]+i2[j]
-				t1r, t1i := r0[j]-r2[j], i0[j]-i2[j]
-				t2r, t2i := r1[j]+r3[j], i1[j]+i3[j]
-				t3r, t3i := i3[j]-i1[j], r1[j]-r3[j]
-
-				r0[j], i0[j] = t0r+t2r, t0i+t2i
-
-				wj := w[6*j : 6*j+6]
-				yr, yi := t1r+t3r, t1i+t3i
-				r1[j], i1[j] = yr*wj[0]-yi*wj[1], yr*wj[1]+yi*wj[0]
-				yr, yi = t0r-t2r, t0i-t2i
-				r2[j], i2[j] = yr*wj[2]-yi*wj[3], yr*wj[3]+yi*wj[2]
-				yr, yi = t1r-t3r, t1i-t3i
-				r3[j], i3[j] = yr*wj[4]-yi*wj[5], yr*wj[5]+yi*wj[4]
-			}
+		if st.radix == 2 {
+			fftRadix2(xr, xi, yr, yi, st.w, st.s, st.m)
+		} else {
+			fftRadix4(xr, xi, yr, yi, st.w, st.s, st.m)
 		}
+		xr, xi, yr, yi = yr, yi, xr, xi
 	}
 
-	for s := 0; s < n; s += 4 {
-		r, i := re[s:s+4], im[s:s+4]
-		t0r, t0i := r[0]+r[2], i[0]+i[2]
-		t1r, t1i := r[0]-r[2], i[0]-i[2]
-		t2r, t2i := r[1]+r[3], i[1]+i[3]
-		t3r, t3i := i[3]-i[1], r[1]-r[3]
-		r[0], i[0] = t0r+t2r, t0i+t2i
-		r[1], i[1] = t1r+t3r, t1i+t3i
-		r[2], i[2] = t0r-t2r, t0i-t2i
-		r[3], i[3] = t1r-t3r, t1i-t3i
+	return xr, xi
+}
+
+func fftRadix2Go(xr, xi, yr, yi, w []float32, s, m int) {
+	wr, wi := w[:m], w[m:2*m]
+	for p := range m {
+		c, d := wr[p], wi[p]
+		for q := range s {
+			i := q + s*p
+			ar, ai := xr[i], xi[i]
+			br, bi := xr[i+s*m], xi[i+s*m]
+			o := q + 2*s*p
+			yr[o], yi[o] = ar+br, ai+bi
+			tr, ti := ar-br, ai-bi
+			yr[o+s], yi[o+s] = tr*c-ti*d, tr*d+ti*c
+		}
+	}
+}
+
+func fftRadix4Go(xr, xi, yr, yi, w []float32, s, m int) {
+	w1r, w1i := w[:m], w[m:2*m]
+	w2r, w2i := w[2*m:3*m], w[3*m:4*m]
+	w3r, w3i := w[4*m:5*m], w[5*m:6*m]
+	sm := s * m
+	for p := range m {
+		for q := range s {
+			i := q + s*p
+			t0r, t0i := xr[i]+xr[i+2*sm], xi[i]+xi[i+2*sm]
+			t1r, t1i := xr[i]-xr[i+2*sm], xi[i]-xi[i+2*sm]
+			t2r, t2i := xr[i+sm]+xr[i+3*sm], xi[i+sm]+xi[i+3*sm]
+			t3r, t3i := xi[i+3*sm]-xi[i+sm], xr[i+sm]-xr[i+3*sm]
+
+			o := q + 4*s*p
+			yr[o], yi[o] = t0r+t2r, t0i+t2i
+
+			vr, vi := t1r+t3r, t1i+t3i
+			yr[o+s], yi[o+s] = vr*w1r[p]-vi*w1i[p], vr*w1i[p]+vi*w1r[p]
+			vr, vi = t0r-t2r, t0i-t2i
+			yr[o+2*s], yi[o+2*s] = vr*w2r[p]-vi*w2i[p], vr*w2i[p]+vi*w2r[p]
+			vr, vi = t1r-t3r, t1i-t3i
+			yr[o+3*s], yi[o+3*s] = vr*w3r[p]-vi*w3i[p], vr*w3i[p]+vi*w3r[p]
+		}
 	}
 }
 
@@ -266,34 +256,35 @@ func (t *imdct) dct4(u, in []float32) {
 	m := t.m
 	h := m / 2
 	re, im := t.re[:h], t.im[:h]
-	in, u = in[:m], u[:m]
 	tr, ti := t.tr[:h], t.ti[:h]
 
-	for p := range h {
+	dct4Pre(re, im, in[:m], tr, ti)
+
+	if t.mixed != nil {
+		t.mixed.inverse(re, im)
+	} else {
+		re, im = t.fft.inverse(re, im)
+	}
+
+	dct4Post(u[:m], re, im, tr, ti)
+}
+
+func dct4PreGo(re, im, in, tr, ti []float32) {
+	m := len(in)
+	for p := range len(re) {
 		a, b := in[2*p], -in[m-1-2*p]
 		c, s := tr[p], ti[p]
 		re[p] = a*c - b*s
 		im[p] = a*s + b*c
 	}
+}
 
-	if t.mixed != nil {
-		t.mixed.inverse(re, im)
-		for q := range h {
-			c, s := tr[q], ti[q]
-			u[2*q] = re[q]*c - im[q]*s
-			u[m-1-2*q] = re[q]*s + im[q]*c
-		}
-
-		return
-	}
-
-	t.fft.inverse(re, im)
-	pos := t.fft.pos[:h]
-	for q := range h {
+func dct4PostGo(u, re, im, tr, ti []float32) {
+	m := len(u)
+	for q := range len(re) {
 		c, s := tr[q], ti[q]
-		x, y := re[pos[q]], im[pos[q]]
-		u[2*q] = x*c - y*s
-		u[m-1-2*q] = x*s + y*c
+		u[2*q] = re[q]*c - im[q]*s
+		u[m-1-2*q] = re[q]*s + im[q]*c
 	}
 }
 

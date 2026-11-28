@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -580,4 +581,95 @@ func TestQMF(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestFFTKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(7, 8))
+	for _, n := range []int{16, 32, 64, 128, 512} {
+		f := newFFT(n)
+		re, im := make([]float32, n), make([]float32, n)
+		for i := range re {
+			re[i], im[i] = float32(rng.Float64()*2-1), float32(rng.Float64()*2-1)
+		}
+
+		r1, i1 := slices.Clone(re), slices.Clone(im)
+		or1, oi1 := f.inverse(r1, i1)
+		got := [2][]float32{slices.Clone(or1), slices.Clone(oi1)}
+
+		r4, r2 := fftRadix4, fftRadix2
+		fftRadix4, fftRadix2 = fftRadix4Go, fftRadix2Go
+		r1, i1 = slices.Clone(re), slices.Clone(im)
+		or1, oi1 = f.inverse(r1, i1)
+		fftRadix4, fftRadix2 = r4, r2
+
+		for c, want := range [2][]float32{or1, oi1} {
+			for i := range want {
+				d := math.Abs(float64(got[c][i] - want[i]))
+				if runtime.GOARCH == "amd64" && d != 0 || d > 1e-5 {
+					t.Fatalf("n=%d part %d index %d: %g, want %g", n, c, i, got[c][i], want[i])
+				}
+			}
+		}
+	}
+}
+
+func TestDCT4Kernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(11, 12))
+	for _, m := range []int{64, 128, 1024, 960} {
+		h := m / 2
+		in, tr, ti := make([]float32, m), make([]float32, h), make([]float32, h)
+		for _, x := range [][]float32{in, tr, ti} {
+			for i := range x {
+				x[i] = float32(rng.Float64()*2 - 1)
+			}
+		}
+
+		check := func(name string, got, want []float32) {
+			for i := range want {
+				d := math.Abs(float64(got[i] - want[i]))
+				if runtime.GOARCH == "amd64" && d != 0 || d > 1e-5 {
+					t.Fatalf("%s m=%d index %d: %g, want %g", name, m, i, got[i], want[i])
+				}
+			}
+		}
+
+		re, im := make([]float32, h), make([]float32, h)
+		wr, wi := make([]float32, h), make([]float32, h)
+		dct4Pre(re, im, in, tr, ti)
+		dct4PreGo(wr, wi, in, tr, ti)
+		check("pre re", re, wr)
+		check("pre im", im, wi)
+
+		u, w := make([]float32, m), make([]float32, m)
+		dct4Post(u, wr, wi, tr, ti)
+		dct4PostGo(w, wr, wi, tr, ti)
+		check("post", u, w)
+	}
+}
+
+func TestQMFWindowKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(13, 14))
+	x := make([]float32, 1280)
+	for i := range x {
+		x[i] = float32(rng.Float64()*2 - 1)
+	}
+
+	exact := func(name string, got, want []float32) {
+		for i := range want {
+			d := math.Abs(float64(got[i] - want[i]))
+			if runtime.GOARCH == "amd64" && d != 0 || d > 1e-6 {
+				t.Fatalf("%s index %d: %g, want %g", name, i, got[i], want[i])
+			}
+		}
+	}
+
+	var u, wu [64]float32
+	qmfAnaWindow(&u, x[:320], &qmfAnaWin)
+	qmfAnaWindowGo(&wu, x[:320], &qmfAnaWin)
+	exact("analysis", u[:], wu[:])
+
+	out, want := make([]float32, 64), make([]float32, 64)
+	qmfSynWindow(out, x)
+	qmfSynWindowGo(want, x)
+	exact("synthesis", out, want)
 }

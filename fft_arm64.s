@@ -1,0 +1,424 @@
+//go:build arm64 && go1.27 && !noasm
+
+#include "textflag.h"
+
+// func fft4FirstNEON(xr, xi, yr, yi, w *float32, m int)
+TEXT ·fft4FirstNEON(SB), NOSPLIT, $0-48
+	MOVD xr+0(FP), R0
+	MOVD xi+8(FP), R1
+	MOVD yr+16(FP), R2
+	MOVD yi+24(FP), R3
+	MOVD w+32(FP), R4
+	MOVD m+40(FP), R5
+	LSL  $2, R5, R6 // M = 4m bytes
+	MOVD $0, R7     // 4p bytes
+
+first:
+	ADD  R7, R0, R8
+	ADD  R7, R1, R9
+	VLD1 (R8), [V0.S4]
+	VLD1 (R9), [V4.S4]
+	ADD  R6, R8
+	ADD  R6, R9
+	VLD1 (R8), [V1.S4]
+	VLD1 (R9), [V5.S4]
+	ADD  R6, R8
+	ADD  R6, R9
+	VLD1 (R8), [V2.S4]
+	VLD1 (R9), [V6.S4]
+	ADD  R6, R8
+	ADD  R6, R9
+	VLD1 (R8), [V3.S4]
+	VLD1 (R9), [V7.S4]
+
+	VFADD V2.S4, V0.S4, V8.S4  // t0r
+	VFADD V6.S4, V4.S4, V9.S4  // t0i
+	VFSUB V2.S4, V0.S4, V10.S4 // t1r
+	VFSUB V6.S4, V4.S4, V11.S4 // t1i
+	VFADD V3.S4, V1.S4, V12.S4 // t2r
+	VFADD V7.S4, V5.S4, V13.S4 // t2i
+	VFSUB V5.S4, V7.S4, V14.S4 // t3r = i3 - i1
+	VFSUB V3.S4, V1.S4, V15.S4 // t3i = r1 - r3
+
+	VFADD V12.S4, V8.S4, V16.S4 // y0r
+	VFADD V13.S4, V9.S4, V20.S4 // y0i
+	VFADD V14.S4, V10.S4, V0.S4 // y1r pre
+	VFADD V15.S4, V11.S4, V1.S4 // y1i pre
+	VFSUB V12.S4, V8.S4, V2.S4  // y2r pre
+	VFSUB V13.S4, V9.S4, V3.S4  // y2i pre
+	VFSUB V14.S4, V10.S4, V4.S4 // y3r pre
+	VFSUB V15.S4, V11.S4, V5.S4 // y3i pre
+
+	ADD  R7, R4, R8
+	VLD1 (R8), [V24.S4] // w1r
+	ADD  R6, R8
+	VLD1 (R8), [V25.S4] // w1i
+	ADD  R6, R8
+	VLD1 (R8), [V26.S4] // w2r
+	ADD  R6, R8
+	VLD1 (R8), [V27.S4] // w2i
+	ADD  R6, R8
+	VLD1 (R8), [V28.S4] // w3r
+	ADD  R6, R8
+	VLD1 (R8), [V29.S4] // w3i
+
+	VFMUL V24.S4, V0.S4, V6.S4
+	VFMUL V25.S4, V1.S4, V7.S4
+	VFSUB V7.S4, V6.S4, V17.S4 // y1r
+	VFMUL V25.S4, V0.S4, V6.S4
+	VFMUL V24.S4, V1.S4, V7.S4
+	VFADD V7.S4, V6.S4, V21.S4 // y1i
+
+	VFMUL V26.S4, V2.S4, V6.S4
+	VFMUL V27.S4, V3.S4, V7.S4
+	VFSUB V7.S4, V6.S4, V18.S4 // y2r
+	VFMUL V27.S4, V2.S4, V6.S4
+	VFMUL V26.S4, V3.S4, V7.S4
+	VFADD V7.S4, V6.S4, V22.S4 // y2i
+
+	VFMUL V28.S4, V4.S4, V6.S4
+	VFMUL V29.S4, V5.S4, V7.S4
+	VFSUB V7.S4, V6.S4, V19.S4 // y3r
+	VFMUL V29.S4, V4.S4, V6.S4
+	VFMUL V28.S4, V5.S4, V7.S4
+	VFADD V7.S4, V6.S4, V23.S4 // y3i
+
+	ADD  R7<<2, R2, R8
+	ADD  R7<<2, R3, R9
+	VST4 [V16.S4, V17.S4, V18.S4, V19.S4], (R8)
+	VST4 [V20.S4, V21.S4, V22.S4, V23.S4], (R9)
+
+	ADD  $16, R7
+	CMP  R6, R7
+	BLT  first
+	RET
+
+// func fft4NEON(xr, xi, yr, yi, w *float32, s, m int)
+TEXT ·fft4NEON(SB), NOSPLIT, $0-56
+	MOVD xr+0(FP), R0
+	MOVD xi+8(FP), R1
+	MOVD yr+16(FP), R2
+	MOVD yi+24(FP), R3
+	MOVD w+32(FP), R4
+	MOVD s+40(FP), R5
+	MOVD m+48(FP), R6
+	LSL  $2, R5, R5  // S = 4s bytes
+	MUL  R6, R5, R10 // SM = 4sm bytes
+	LSL  $2, R6, R6  // M = 4m bytes
+	MOVD $0, R7      // 4p bytes
+
+ploop:
+	ADD   R7, R4, R8
+	VLD1R (R8), [V24.S4]
+	ADD   R6, R8
+	VLD1R (R8), [V25.S4]
+	ADD   R6, R8
+	VLD1R (R8), [V26.S4]
+	ADD   R6, R8
+	VLD1R (R8), [V27.S4]
+	ADD   R6, R8
+	VLD1R (R8), [V28.S4]
+	ADD   R6, R8
+	VLD1R (R8), [V29.S4]
+
+	MUL  R7, R5, R11 // 16sp bytes: output block
+	ADD  R11, R2, R12
+	ADD  R11, R3, R13
+	MOVD R0, R14
+	MOVD R1, R15
+	MOVD $0, R16
+
+qloop:
+	ADD  R16, R14, R8
+	ADD  R16, R15, R9
+	VLD1 (R8), [V0.S4]
+	VLD1 (R9), [V4.S4]
+	ADD  R10, R8
+	ADD  R10, R9
+	VLD1 (R8), [V1.S4]
+	VLD1 (R9), [V5.S4]
+	ADD  R10, R8
+	ADD  R10, R9
+	VLD1 (R8), [V2.S4]
+	VLD1 (R9), [V6.S4]
+	ADD  R10, R8
+	ADD  R10, R9
+	VLD1 (R8), [V3.S4]
+	VLD1 (R9), [V7.S4]
+
+	VFADD V2.S4, V0.S4, V8.S4
+	VFADD V6.S4, V4.S4, V9.S4
+	VFSUB V2.S4, V0.S4, V10.S4
+	VFSUB V6.S4, V4.S4, V11.S4
+	VFADD V3.S4, V1.S4, V12.S4
+	VFADD V7.S4, V5.S4, V13.S4
+	VFSUB V5.S4, V7.S4, V14.S4
+	VFSUB V3.S4, V1.S4, V15.S4
+
+	ADD   R16, R12, R8
+	ADD   R16, R13, R9
+	VFADD V12.S4, V8.S4, V16.S4
+	VFADD V13.S4, V9.S4, V17.S4
+	VST1  [V16.S4], (R8)
+	VST1  [V17.S4], (R9)
+
+	VFADD V14.S4, V10.S4, V0.S4
+	VFADD V15.S4, V11.S4, V1.S4
+	VFMUL V24.S4, V0.S4, V6.S4
+	VFMUL V25.S4, V1.S4, V7.S4
+	VFSUB V7.S4, V6.S4, V16.S4
+	VFMUL V25.S4, V0.S4, V6.S4
+	VFMUL V24.S4, V1.S4, V7.S4
+	VFADD V7.S4, V6.S4, V17.S4
+	ADD   R5, R8
+	ADD   R5, R9
+	VST1  [V16.S4], (R8)
+	VST1  [V17.S4], (R9)
+
+	VFSUB V12.S4, V8.S4, V0.S4
+	VFSUB V13.S4, V9.S4, V1.S4
+	VFMUL V26.S4, V0.S4, V6.S4
+	VFMUL V27.S4, V1.S4, V7.S4
+	VFSUB V7.S4, V6.S4, V16.S4
+	VFMUL V27.S4, V0.S4, V6.S4
+	VFMUL V26.S4, V1.S4, V7.S4
+	VFADD V7.S4, V6.S4, V17.S4
+	ADD   R5, R8
+	ADD   R5, R9
+	VST1  [V16.S4], (R8)
+	VST1  [V17.S4], (R9)
+
+	VFSUB V14.S4, V10.S4, V0.S4
+	VFSUB V15.S4, V11.S4, V1.S4
+	VFMUL V28.S4, V0.S4, V6.S4
+	VFMUL V29.S4, V1.S4, V7.S4
+	VFSUB V7.S4, V6.S4, V16.S4
+	VFMUL V29.S4, V0.S4, V6.S4
+	VFMUL V28.S4, V1.S4, V7.S4
+	VFADD V7.S4, V6.S4, V17.S4
+	ADD   R5, R8
+	ADD   R5, R9
+	VST1  [V16.S4], (R8)
+	VST1  [V17.S4], (R9)
+
+	ADD $16, R16
+	CMP R5, R16
+	BLT qloop
+
+	ADD R5, R0
+	ADD R5, R1
+	ADD $4, R7
+	CMP R6, R7
+	BLT ploop
+	RET
+
+// func fft2NEON(xr, xi, yr, yi *float32, s int)
+TEXT ·fft2NEON(SB), NOSPLIT, $0-40
+	MOVD xr+0(FP), R0
+	MOVD xi+8(FP), R1
+	MOVD yr+16(FP), R2
+	MOVD yi+24(FP), R3
+	MOVD s+32(FP), R4
+	LSL  $2, R4, R5
+	ADD  R5, R0, R6
+	ADD  R5, R1, R7
+	ADD  R5, R2, R8
+	ADD  R5, R3, R9
+
+loop2:
+	VLD1.P 16(R0), [V0.S4]
+	VLD1.P 16(R6), [V1.S4]
+	VLD1.P 16(R1), [V2.S4]
+	VLD1.P 16(R7), [V3.S4]
+	VFADD  V1.S4, V0.S4, V4.S4
+	VFSUB  V1.S4, V0.S4, V5.S4
+	VFADD  V3.S4, V2.S4, V6.S4
+	VFSUB  V3.S4, V2.S4, V7.S4
+	VST1.P [V4.S4], 16(R2)
+	VST1.P [V6.S4], 16(R3)
+	VST1.P [V5.S4], 16(R8)
+	VST1.P [V7.S4], 16(R9)
+	SUBS   $4, R4
+	BNE    loop2
+	RET
+
+// func dct4PreNEON(re, im, in, tr, ti *float32, m int)
+TEXT ·dct4PreNEON(SB), NOSPLIT, $0-48
+	MOVD re+0(FP), R0
+	MOVD im+8(FP), R1
+	MOVD in+16(FP), R2
+	MOVD tr+24(FP), R3
+	MOVD ti+32(FP), R4
+	MOVD m+40(FP), R5
+	ADD  R5<<2, R2, R6
+	SUB  $32, R6       // in + m - 8
+	LSR  $1, R5        // h
+
+pre:
+	VLD2   (R2), [V0.S4, V1.S4] // V0 = a
+	VLD2   (R6), [V2.S4, V3.S4] // V3 = odds ascending
+	VREV64 V3.S4, V3.S4
+	VEXT   $8, V3.B16, V3.B16, V3.B16 // x
+	VLD1.P 16(R3), [V4.S4]
+	VLD1.P 16(R4), [V5.S4]
+
+	VFMUL  V4.S4, V0.S4, V6.S4
+	VFMUL  V5.S4, V3.S4, V7.S4
+	VFADD  V7.S4, V6.S4, V6.S4
+	VFMUL  V5.S4, V0.S4, V8.S4
+	VFMUL  V4.S4, V3.S4, V9.S4
+	VFSUB  V9.S4, V8.S4, V8.S4
+	VST1.P [V6.S4], 16(R0)
+	VST1.P [V8.S4], 16(R1)
+
+	ADD  $32, R2
+	SUB  $32, R6
+	SUBS $4, R5
+	BNE  pre
+	RET
+
+// func dct4PostNEON(u, re, im, tr, ti *float32, m int)
+TEXT ·dct4PostNEON(SB), NOSPLIT, $0-48
+	MOVD u+0(FP), R0
+	MOVD re+8(FP), R1
+	MOVD im+16(FP), R2
+	MOVD tr+24(FP), R3
+	MOVD ti+32(FP), R4
+	MOVD m+40(FP), R5
+	ADD  R5<<2, R0, R6
+	SUB  $32, R6   // block B = u + m - 8
+	LSR  $1, R5    // h
+	LSL  $2, R5, R7
+	SUB  $16, R7   // mirror byte offset (h - 4)
+	LSR  $2, R5    // h/4 iterations... halved below
+	LSR  $1, R5    // h/2 / 4 chunk pairs
+	MOVD $0, R8
+
+post:
+	ADD  R8, R1, R9
+	ADD  R8, R2, R10
+	ADD  R8, R3, R11
+	ADD  R8, R4, R12
+	VLD1 (R9), [V0.S4]
+	VLD1 (R10), [V1.S4]
+	VLD1 (R11), [V2.S4]
+	VLD1 (R12), [V3.S4]
+	VFMUL V2.S4, V0.S4, V4.S4
+	VFMUL V3.S4, V1.S4, V5.S4
+	VFSUB V5.S4, V4.S4, V4.S4 // E_A
+	VFMUL V3.S4, V0.S4, V5.S4
+	VFMUL V2.S4, V1.S4, V6.S4
+	VFADD V6.S4, V5.S4, V5.S4 // O_A
+
+	ADD  R7, R1, R9
+	ADD  R7, R2, R10
+	ADD  R7, R3, R11
+	ADD  R7, R4, R12
+	VLD1 (R9), [V0.S4]
+	VLD1 (R10), [V1.S4]
+	VLD1 (R11), [V2.S4]
+	VLD1 (R12), [V3.S4]
+	VFMUL V2.S4, V0.S4, V6.S4
+	VFMUL V3.S4, V1.S4, V7.S4
+	VFSUB V7.S4, V6.S4, V6.S4 // E_B
+	VFMUL V3.S4, V0.S4, V7.S4
+	VFMUL V2.S4, V1.S4, V16.S4
+	VFADD V16.S4, V7.S4, V7.S4 // O_B
+
+	VREV64 V7.S4, V7.S4
+	VEXT   $8, V7.B16, V7.B16, V17.B16 // rev O_B
+	VREV64 V5.S4, V5.S4
+	VEXT   $8, V5.B16, V5.B16, V19.B16 // rev O_A
+	VMOV   V4.B16, V16.B16
+	VMOV   V6.B16, V18.B16
+
+	VST2 [V16.S4, V17.S4], (R0)
+	VST2 [V18.S4, V19.S4], (R6)
+
+	ADD  $32, R0
+	SUB  $32, R6
+	ADD  $16, R8
+	SUB  $16, R7
+	SUBS $1, R5
+	BNE  post
+	RET
+
+// func qmfAnaWindowNEON(u, x, w *float32)
+TEXT ·qmfAnaWindowNEON(SB), NOSPLIT, $0-24
+	MOVD u+0(FP), R0
+	MOVD x+8(FP), R1
+	MOVD w+16(FP), R2
+	MOVD $16, R3
+
+anaw:
+	VLD1  (R1), [V0.S4]
+	VLD1  (R2), [V1.S4]
+	VFMUL V1.S4, V0.S4, V8.S4
+	ADD   $256, R1, R4
+	ADD   $256, R2, R5
+	VLD1  (R4), [V0.S4]
+	VLD1  (R5), [V1.S4]
+	VFMUL V1.S4, V0.S4, V9.S4
+	VFADD V9.S4, V8.S4, V8.S4
+	ADD   $256, R4
+	ADD   $256, R5
+	VLD1  (R4), [V0.S4]
+	VLD1  (R5), [V1.S4]
+	VFMUL V1.S4, V0.S4, V9.S4
+	VFADD V9.S4, V8.S4, V8.S4
+	ADD   $256, R4
+	ADD   $256, R5
+	VLD1  (R4), [V0.S4]
+	VLD1  (R5), [V1.S4]
+	VFMUL V1.S4, V0.S4, V9.S4
+	VFADD V9.S4, V8.S4, V8.S4
+	ADD   $256, R4
+	ADD   $256, R5
+	VLD1  (R4), [V0.S4]
+	VLD1  (R5), [V1.S4]
+	VFMUL V1.S4, V0.S4, V9.S4
+	VFADD V9.S4, V8.S4, V8.S4
+	VST1.P [V8.S4], 16(R0)
+	ADD   $16, R1
+	ADD   $16, R2
+	SUBS  $1, R3
+	BNE   anaw
+	RET
+
+#define SYNTERM(voff, woff) \
+	ADD   $voff, R1, R4 \
+	ADD   $woff, R2, R5 \
+	VLD1  (R4), [V0.S4] \
+	VLD1  (R5), [V1.S4] \
+	VFMUL V1.S4, V0.S4, V9.S4 \
+	VFADD V9.S4, V8.S4, V8.S4
+
+// func qmfSynWindowNEON(out, v, w *float32)
+TEXT ·qmfSynWindowNEON(SB), NOSPLIT, $0-24
+	MOVD  out+0(FP), R0
+	MOVD  v+8(FP), R1
+	MOVD  w+16(FP), R2
+	MOVW  $0x38000000, R6
+	VDUP  R6, V15.S4
+	MOVD  $16, R3
+
+synw:
+	VLD1  (R1), [V0.S4]
+	VLD1  (R2), [V1.S4]
+	VFMUL V1.S4, V0.S4, V8.S4
+	SYNTERM(768, 256)
+	SYNTERM(1024, 512)
+	SYNTERM(1792, 768)
+	SYNTERM(2048, 1024)
+	SYNTERM(2816, 1280)
+	SYNTERM(3072, 1536)
+	SYNTERM(3840, 1792)
+	SYNTERM(4096, 2048)
+	SYNTERM(4864, 2304)
+	VFMUL  V15.S4, V8.S4, V8.S4
+	VST1.P [V8.S4], 16(R0)
+	ADD    $16, R1
+	ADD    $16, R2
+	SUBS   $1, R3
+	BNE    synw
+	RET

@@ -10,6 +10,7 @@ const sbrCols = sbrMaxSlots + sbrHFGen
 type sbrChannel struct {
 	anaX qmfRing
 	synV qmfRing
+	u    [64]float32
 
 	xLow  [sbrCols][32]complex64
 	xHigh [sbrCols][64]complex64
@@ -120,12 +121,11 @@ func (q *qmfBank) synthesize(x []complex64, v []float32) {
 		re[k], im[k] = real(y), imag(y)
 	}
 
-	q.fft.inverse(re, im)
+	re, im = q.fft.inverse(re, im)
 
-	pos := q.fft.pos
 	for n := range v {
-		p, j := q.post[n], pos[n]
-		v[n] = real(p)*re[j] - imag(p)*im[j]
+		p := q.post[n]
+		v[n] = real(p)*re[n] - imag(p)*im[n]
 	}
 }
 
@@ -169,13 +169,11 @@ func (q *qmfAnalysis) analyze(u *[64]float32, out *[32]complex64) {
 		re[m], im[m] = real(c), imag(c)
 	}
 
-	q.fft.inverse(re[:], im[:])
+	or, oi := q.fft.inverse(re[:], im[:])
 
-	pos := q.fft.pos
 	for k := range 32 {
-		i, j := pos[k], pos[31-k]
-		c := complex(re[i], im[i])
-		d := complex(re[j], -im[j])
+		c := complex(or[k], oi[k])
+		d := complex(or[31-k], -oi[31-k])
 		out[k] = q.a[k]*(c+d) + q.b[k]*(c-d)
 	}
 }
@@ -560,8 +558,8 @@ func (r *qmfRing) mirror(blk, size int) {
 func (ch *sbrChannel) analyze(in []float32, slots int) {
 	copy(ch.xLow[:sbrHFGen], ch.xLow[2*slots:2*slots+sbrHFGen])
 
-	var u [64]float32
-	win := qmfWindow[:]
+	u := &ch.u
+	anaWin := &qmfAnaWin
 	for sl := range 2 * slots {
 		x := ch.anaX.next(32, 320)[:320]
 		src := in[sl*32 : sl*32+32]
@@ -570,11 +568,9 @@ func (ch *sbrChannel) analyze(in []float32, slots int) {
 		}
 		ch.anaX.mirror(32, 320)
 
-		for n := range 64 {
-			u[n] = x[n]*win[2*n] + x[n+64]*win[2*n+128] + x[n+128]*win[2*n+256] + x[n+192]*win[2*n+384] + x[n+256]*win[2*n+512]
-		}
+		qmfAnaWindow(u, x, anaWin)
 
-		qmfAna.analyze(&u, &ch.xLow[sbrHFGen+sl])
+		qmfAna.analyze(u, &ch.xLow[sbrHFGen+sl])
 	}
 }
 
@@ -606,7 +602,28 @@ func synthesize(r *qmfRing, x *[64]complex64, out []float32) {
 	qmfSyn.synthesize(x[:], v[:128])
 	r.mirror(128, 1280)
 
-	out = out[:64]
+	qmfSynWindow(out[:64], v)
+}
+
+var qmfAnaWin = func() (w [320]float32) {
+	for j := range 5 {
+		for n := range 64 {
+			w[64*j+n] = qmfWindow[2*n+128*j]
+		}
+	}
+
+	return w
+}()
+
+func qmfAnaWindowGo(u *[64]float32, x []float32, w *[320]float32) {
+	x = x[:320]
+	for n := range 64 {
+		u[n] = x[n]*w[n] + x[n+64]*w[n+64] + x[n+128]*w[n+128] + x[n+192]*w[n+192] + x[n+256]*w[n+256]
+	}
+}
+
+func qmfSynWindowGo(out, v []float32) {
+	out, v = out[:64], v[:1280]
 	w := qmfWindow[:]
 	for k := range 64 {
 		acc := v[k]*w[k] + v[192+k]*w[64+k] +

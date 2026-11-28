@@ -1,0 +1,58 @@
+//go:build riscv64 && riscv64.rva23u64 && go1.26 && !noasm
+
+package aac
+
+//go:noescape
+func fft4FirstRVV(xr, xi, yr, yi, w *float32, m int)
+
+//go:noescape
+func fft4RVV(xr, xi, yr, yi, w *float32, s, m int)
+
+//go:noescape
+func fft2RVV(xr, xi, yr, yi *float32, s int)
+
+//go:noescape
+func dct4PreRVV(re, im, in, tr, ti *float32, m int)
+
+//go:noescape
+func dct4PostRVV(u, re, im, tr, ti *float32, m int)
+
+//go:noescape
+func qmfAnaWindowRVV(u, x, w *float32)
+
+//go:noescape
+func qmfSynWindowRVV(out, v, w *float32)
+
+func dspInit() {
+	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
+		if s == 1 {
+			fft4FirstRVV(&xr[0], &xi[0], &yr[0], &yi[0], &w[0], m)
+		} else {
+			fft4RVV(&xr[0], &xi[0], &yr[0], &yi[0], &w[0], s, m)
+		}
+	}
+
+	fftRadix2 = func(xr, xi, yr, yi, w []float32, s, m int) {
+		if m == 1 {
+			fft2RVV(&xr[0], &xi[0], &yr[0], &yi[0], s)
+		} else {
+			fftRadix2Go(xr, xi, yr, yi, w, s, m)
+		}
+	}
+
+	dct4Pre = func(re, im, in, tr, ti []float32) {
+		dct4PreRVV(&re[0], &im[0], &in[0], &tr[0], &ti[0], len(in))
+	}
+
+	dct4Post = func(u, re, im, tr, ti []float32) {
+		dct4PostRVV(&u[0], &re[0], &im[0], &tr[0], &ti[0], len(u))
+	}
+
+	qmfAnaWindow = func(u *[64]float32, x []float32, w *[320]float32) {
+		qmfAnaWindowRVV(&u[0], &x[:320][0], &w[0])
+	}
+
+	qmfSynWindow = func(out, v []float32) {
+		qmfSynWindowRVV(&out[:64][0], &v[:1280][0], &qmfWindow[0])
+	}
+}

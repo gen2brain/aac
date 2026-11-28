@@ -1,0 +1,419 @@
+//go:build riscv64 && riscv64.rva23u64 && go1.26 && !noasm
+
+#include "textflag.h"
+
+// BUTTERFLY4 takes a..d in V0..V3 (re) and V4..V7 (im) and leaves
+// y0 in V16/V20 and the untwiddled y1..y3 in V8/V12, V9/V13, V10/V14.
+#define BUTTERFLY4 \
+	VFADDVV V2, V0, V24  \
+	VFSUBVV V2, V0, V25  \
+	VFADDVV V6, V4, V26  \
+	VFSUBVV V6, V4, V27  \
+	VFADDVV V3, V1, V28  \
+	VFADDVV V7, V5, V29  \
+	VFSUBVV V5, V7, V30  \
+	VFSUBVV V3, V1, V31  \
+	VFADDVV V28, V24, V16 \
+	VFADDVV V29, V26, V20 \
+	VFADDVV V30, V25, V8  \
+	VFADDVV V31, V27, V12 \
+	VFSUBVV V28, V24, V9  \
+	VFSUBVV V29, V26, V13 \
+	VFSUBVV V30, V25, V10 \
+	VFSUBVV V31, V27, V14
+
+// func fft4FirstRVV(xr, xi, yr, yi, w *float32, m int)
+TEXT ·fft4FirstRVV(SB), NOSPLIT, $0-48
+	MOV  xr+0(FP), X10
+	MOV  xi+8(FP), X11
+	MOV  yr+16(FP), X12
+	MOV  yi+24(FP), X13
+	MOV  w+32(FP), X14
+	MOV  m+40(FP), X15
+	SLLI $2, X15, X5 // M = 4m bytes
+	MOV  X15, X28    // remaining
+
+first:
+	VSETVLI X28, E32, M1, TA, MA, X29
+
+	MOV    X10, X6
+	VLE32V (X6), V0
+	ADD    X5, X6
+	VLE32V (X6), V1
+	ADD    X5, X6
+	VLE32V (X6), V2
+	ADD    X5, X6
+	VLE32V (X6), V3
+	MOV    X11, X6
+	VLE32V (X6), V4
+	ADD    X5, X6
+	VLE32V (X6), V5
+	ADD    X5, X6
+	VLE32V (X6), V6
+	ADD    X5, X6
+	VLE32V (X6), V7
+
+	BUTTERFLY4
+
+	MOV    X14, X6
+	VLE32V (X6), V0 // w1r
+	ADD    X5, X6
+	VLE32V (X6), V1 // w1i
+	ADD    X5, X6
+	VLE32V (X6), V2 // w2r
+	ADD    X5, X6
+	VLE32V (X6), V3 // w2i
+	ADD    X5, X6
+	VLE32V (X6), V4 // w3r
+	ADD    X5, X6
+	VLE32V (X6), V5 // w3i
+
+	VFMULVV V0, V8, V24
+	VFMULVV V1, V12, V25
+	VFSUBVV V25, V24, V17
+	VFMULVV V1, V8, V24
+	VFMULVV V0, V12, V25
+	VFADDVV V25, V24, V21
+
+	VFMULVV V2, V9, V24
+	VFMULVV V3, V13, V25
+	VFSUBVV V25, V24, V18
+	VFMULVV V3, V9, V24
+	VFMULVV V2, V13, V25
+	VFADDVV V25, V24, V22
+
+	VFMULVV V4, V10, V24
+	VFMULVV V5, V14, V25
+	VFSUBVV V25, V24, V19
+	VFMULVV V5, V10, V24
+	VFMULVV V4, V14, V25
+	VFADDVV V25, V24, V23
+
+	VSSEG4E32V V16, (X12)
+	VSSEG4E32V V20, (X13)
+
+	SLLI $2, X29, X7
+	ADD  X7, X10
+	ADD  X7, X11
+	ADD  X7, X14
+	SLLI $4, X29, X7
+	ADD  X7, X12
+	ADD  X7, X13
+	SUB  X29, X28
+	BNEZ X28, first
+	RET
+
+// func fft4RVV(xr, xi, yr, yi, w *float32, s, m int)
+TEXT ·fft4RVV(SB), NOSPLIT, $0-56
+	MOV  xr+0(FP), X10
+	MOV  xi+8(FP), X11
+	MOV  yr+16(FP), X12
+	MOV  yi+24(FP), X13
+	MOV  w+32(FP), X14
+	MOV  s+40(FP), X15
+	MOV  m+48(FP), X16
+	SLLI $2, X15, X17 // S = 4s bytes
+	MUL  X16, X17, X5 // SM = 4sm bytes
+	SLLI $2, X16, X18 // M = 4m bytes
+	MOV  X16, X19     // p remaining
+
+ploop:
+	MOV  X14, X6
+	MOVF (X6), F0
+	ADD  X18, X6
+	MOVF (X6), F1
+	ADD  X18, X6
+	MOVF (X6), F2
+	ADD  X18, X6
+	MOVF (X6), F3
+	ADD  X18, X6
+	MOVF (X6), F4
+	ADD  X18, X6
+	MOVF (X6), F5
+
+	MOV X10, X20 // x row
+	MOV X11, X21
+	MOV X12, X22 // y block
+	MOV X13, X23
+	MOV X15, X28
+
+qloop:
+	VSETVLI X28, E32, M1, TA, MA, X29
+
+	MOV    X20, X6
+	VLE32V (X6), V0
+	ADD    X5, X6
+	VLE32V (X6), V1
+	ADD    X5, X6
+	VLE32V (X6), V2
+	ADD    X5, X6
+	VLE32V (X6), V3
+	MOV    X21, X6
+	VLE32V (X6), V4
+	ADD    X5, X6
+	VLE32V (X6), V5
+	ADD    X5, X6
+	VLE32V (X6), V6
+	ADD    X5, X6
+	VLE32V (X6), V7
+
+	BUTTERFLY4
+
+	MOV    X22, X6
+	MOV    X23, X7
+	VSE32V V16, (X6)
+	VSE32V V20, (X7)
+
+	VFMULVF F0, V8, V24
+	VFMULVF F1, V12, V25
+	VFSUBVV V25, V24, V17
+	VFMULVF F1, V8, V24
+	VFMULVF F0, V12, V25
+	VFADDVV V25, V24, V21
+	ADD     X17, X6
+	ADD     X17, X7
+	VSE32V  V17, (X6)
+	VSE32V  V21, (X7)
+
+	VFMULVF F2, V9, V24
+	VFMULVF F3, V13, V25
+	VFSUBVV V25, V24, V18
+	VFMULVF F3, V9, V24
+	VFMULVF F2, V13, V25
+	VFADDVV V25, V24, V22
+	ADD     X17, X6
+	ADD     X17, X7
+	VSE32V  V18, (X6)
+	VSE32V  V22, (X7)
+
+	VFMULVF F4, V10, V24
+	VFMULVF F5, V14, V25
+	VFSUBVV V25, V24, V19
+	VFMULVF F5, V10, V24
+	VFMULVF F4, V14, V25
+	VFADDVV V25, V24, V23
+	ADD     X17, X6
+	ADD     X17, X7
+	VSE32V  V19, (X6)
+	VSE32V  V23, (X7)
+
+	SLLI $2, X29, X7
+	ADD  X7, X20
+	ADD  X7, X21
+	ADD  X7, X22
+	ADD  X7, X23
+	SUB  X29, X28
+	BNEZ X28, qloop
+
+	ADD  X17, X10
+	ADD  X17, X11
+	SLLI $2, X17, X7
+	ADD  X7, X12
+	ADD  X7, X13
+	ADD  $4, X14
+	ADDI $-1, X19
+	BNEZ X19, ploop
+	RET
+
+// func fft2RVV(xr, xi, yr, yi *float32, s int)
+TEXT ·fft2RVV(SB), NOSPLIT, $0-40
+	MOV  xr+0(FP), X10
+	MOV  xi+8(FP), X11
+	MOV  yr+16(FP), X12
+	MOV  yi+24(FP), X13
+	MOV  s+32(FP), X14
+	SLLI $2, X14, X5
+
+loop2:
+	VSETVLI X14, E32, M1, TA, MA, X15
+	ADD     X5, X10, X6
+	ADD     X5, X11, X7
+	VLE32V  (X10), V0
+	VLE32V  (X6), V1
+	VLE32V  (X11), V2
+	VLE32V  (X7), V3
+	VFADDVV V1, V0, V4
+	VFSUBVV V1, V0, V5
+	VFADDVV V3, V2, V6
+	VFSUBVV V3, V2, V7
+	ADD     X5, X12, X6
+	ADD     X5, X13, X7
+	VSE32V  V4, (X12)
+	VSE32V  V6, (X13)
+	VSE32V  V5, (X6)
+	VSE32V  V7, (X7)
+	SLLI    $2, X15, X16
+	ADD     X16, X10
+	ADD     X16, X11
+	ADD     X16, X12
+	ADD     X16, X13
+	SUB     X15, X14
+	BNEZ    X14, loop2
+	RET
+
+// func dct4PreRVV(re, im, in, tr, ti *float32, m int)
+TEXT ·dct4PreRVV(SB), NOSPLIT, $0-48
+	MOV  re+0(FP), X10
+	MOV  im+8(FP), X11
+	MOV  in+16(FP), X12
+	MOV  tr+24(FP), X13
+	MOV  ti+32(FP), X14
+	MOV  m+40(FP), X15
+	SLLI $2, X15, X6
+	ADD  X12, X6
+	ADDI $-4, X6      // &in[m-1]
+	MOV  $-8, X7
+	SRLI $1, X15      // h
+
+pre:
+	VSETVLI    X15, E32, M1, TA, MA, X16
+	VLSEG2E32V (X12), V0       // V0 = a
+	VLSE32V    (X6), X7, V2    // x
+	VLE32V     (X13), V4
+	VLE32V     (X14), V5
+	VFMULVV    V4, V0, V8
+	VFMULVV    V5, V2, V9
+	VFADDVV    V9, V8, V8
+	VFMULVV    V5, V0, V10
+	VFMULVV    V4, V2, V11
+	VFSUBVV    V11, V10, V10
+	VSE32V     V8, (X10)
+	VSE32V     V10, (X11)
+	SLLI       $2, X16, X17
+	ADD        X17, X10
+	ADD        X17, X11
+	ADD        X17, X13
+	ADD        X17, X14
+	SLLI       $3, X16, X17
+	ADD        X17, X12
+	SUB        X17, X6
+	SUB        X16, X15
+	BNEZ       X15, pre
+	RET
+
+// func dct4PostRVV(u, re, im, tr, ti *float32, m int)
+TEXT ·dct4PostRVV(SB), NOSPLIT, $0-48
+	MOV  u+0(FP), X10
+	MOV  re+8(FP), X11
+	MOV  im+16(FP), X12
+	MOV  tr+24(FP), X13
+	MOV  ti+32(FP), X14
+	MOV  m+40(FP), X15
+	SLLI $2, X15, X6
+	ADD  X10, X6
+	ADDI $-4, X6      // &u[m-1]
+	MOV  $8, X7
+	MOV  $-8, X8
+	SRLI $1, X15      // h
+
+post:
+	VSETVLI X15, E32, M1, TA, MA, X16
+	VLE32V  (X11), V0
+	VLE32V  (X12), V1
+	VLE32V  (X13), V2
+	VLE32V  (X14), V3
+	VFMULVV V2, V0, V4
+	VFMULVV V3, V1, V5
+	VFSUBVV V5, V4, V4
+	VFMULVV V3, V0, V5
+	VFMULVV V2, V1, V6
+	VFADDVV V6, V5, V5
+	VSSE32V V4, X7, (X10)
+	VSSE32V V5, X8, (X6)
+	SLLI    $2, X16, X17
+	ADD     X17, X11
+	ADD     X17, X12
+	ADD     X17, X13
+	ADD     X17, X14
+	SLLI    $3, X16, X17
+	ADD     X17, X10
+	SUB     X17, X6
+	SUB     X16, X15
+	BNEZ    X15, post
+	RET
+
+// func qmfAnaWindowRVV(u, x, w *float32)
+TEXT ·qmfAnaWindowRVV(SB), NOSPLIT, $0-24
+	MOV u+0(FP), X10
+	MOV x+8(FP), X11
+	MOV w+16(FP), X12
+	MOV $64, X13
+
+anaw:
+	VSETVLI X13, E32, M1, TA, MA, X14
+	VLE32V  (X11), V0
+	VLE32V  (X12), V1
+	VFMULVV V1, V0, V8
+	ADD     $256, X11, X5
+	ADD     $256, X12, X6
+	VLE32V  (X5), V0
+	VLE32V  (X6), V1
+	VFMULVV V1, V0, V9
+	VFADDVV V9, V8, V8
+	ADD     $256, X5
+	ADD     $256, X6
+	VLE32V  (X5), V0
+	VLE32V  (X6), V1
+	VFMULVV V1, V0, V9
+	VFADDVV V9, V8, V8
+	ADD     $256, X5
+	ADD     $256, X6
+	VLE32V  (X5), V0
+	VLE32V  (X6), V1
+	VFMULVV V1, V0, V9
+	VFADDVV V9, V8, V8
+	ADD     $256, X5
+	ADD     $256, X6
+	VLE32V  (X5), V0
+	VLE32V  (X6), V1
+	VFMULVV V1, V0, V9
+	VFADDVV V9, V8, V8
+	VSE32V  V8, (X10)
+	SLLI    $2, X14, X15
+	ADD     X15, X10
+	ADD     X15, X11
+	ADD     X15, X12
+	SUB     X14, X13
+	BNEZ    X13, anaw
+	RET
+
+#define SYNTERM(voff, woff) \
+	ADD     $voff, X11, X5 \
+	ADD     $woff, X12, X6 \
+	VLE32V  (X5), V0 \
+	VLE32V  (X6), V1 \
+	VFMULVV V1, V0, V9 \
+	VFADDVV V9, V8, V8
+
+// func qmfSynWindowRVV(out, v, w *float32)
+TEXT ·qmfSynWindowRVV(SB), NOSPLIT, $0-24
+	MOV  out+0(FP), X10
+	MOV  v+8(FP), X11
+	MOV  w+16(FP), X12
+	MOV  $0x38000000, X5
+	FMVWX X5, F0
+	MOV  $64, X13
+
+synw:
+	VSETVLI X13, E32, M1, TA, MA, X14
+	VLE32V  (X11), V0
+	VLE32V  (X12), V1
+	VFMULVV V1, V0, V8
+	SYNTERM(768, 256)
+	SYNTERM(1024, 512)
+	SYNTERM(1792, 768)
+	SYNTERM(2048, 1024)
+	SYNTERM(2816, 1280)
+	SYNTERM(3072, 1536)
+	SYNTERM(3840, 1792)
+	SYNTERM(4096, 2048)
+	SYNTERM(4864, 2304)
+	VFMULVF F0, V8, V8
+	VSE32V  V8, (X10)
+	SLLI    $2, X14, X15
+	ADD     X15, X10
+	ADD     X15, X11
+	ADD     X15, X12
+	SUB     X14, X13
+	BNEZ    X13, synw
+	RET

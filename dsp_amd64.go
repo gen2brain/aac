@@ -1,0 +1,82 @@
+//go:build amd64 && !noasm
+
+package aac
+
+var hasAVX2 = cpuidAVX2()
+
+func cpuidAVX2() bool
+
+//go:noescape
+func fft4FirstSSE(xr, xi, yr, yi, w *float32, m int)
+
+//go:noescape
+func fft4SSE(xr, xi, yr, yi, w *float32, s, m int)
+
+//go:noescape
+func fft4AVX2(xr, xi, yr, yi, w *float32, s, m int)
+
+//go:noescape
+func fft2AVX2(xr, xi, yr, yi *float32, s int)
+
+//go:noescape
+func qmfAnaWindowAVX2(u, x, w *float32)
+
+//go:noescape
+func qmfSynWindowAVX2(out, v, w *float32)
+
+//go:noescape
+func dct4PreAVX2(re, im, in, tr, ti *float32, m int)
+
+//go:noescape
+func dct4PostAVX2(u, re, im, tr, ti *float32, m int)
+
+func dspInit() {
+	if !hasAVX2 {
+		return
+	}
+
+	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
+		switch {
+		case s == 1 && m%4 == 0:
+			fft4FirstSSE(&xr[0], &xi[0], &yr[0], &yi[0], &w[0], m)
+		case s == 4:
+			fft4SSE(&xr[0], &xi[0], &yr[0], &yi[0], &w[0], s, m)
+		case s%8 == 0:
+			fft4AVX2(&xr[0], &xi[0], &yr[0], &yi[0], &w[0], s, m)
+		default:
+			fftRadix4Go(xr, xi, yr, yi, w, s, m)
+		}
+	}
+
+	qmfAnaWindow = func(u *[64]float32, x []float32, w *[320]float32) {
+		qmfAnaWindowAVX2(&u[0], &x[:320][0], &w[0])
+	}
+
+	qmfSynWindow = func(out, v []float32) {
+		qmfSynWindowAVX2(&out[:64][0], &v[:1280][0], &qmfWindow[0])
+	}
+
+	dct4Pre = func(re, im, in, tr, ti []float32) {
+		if len(in)%32 == 0 {
+			dct4PreAVX2(&re[0], &im[0], &in[0], &tr[0], &ti[0], len(in))
+		} else {
+			dct4PreGo(re, im, in, tr, ti)
+		}
+	}
+
+	dct4Post = func(u, re, im, tr, ti []float32) {
+		if len(u)%32 == 0 {
+			dct4PostAVX2(&u[0], &re[0], &im[0], &tr[0], &ti[0], len(u))
+		} else {
+			dct4PostGo(u, re, im, tr, ti)
+		}
+	}
+
+	fftRadix2 = func(xr, xi, yr, yi, w []float32, s, m int) {
+		if m == 1 && s%8 == 0 {
+			fft2AVX2(&xr[0], &xi[0], &yr[0], &yi[0], s)
+		} else {
+			fftRadix2Go(xr, xi, yr, yi, w, s, m)
+		}
+	}
+}
