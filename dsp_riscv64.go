@@ -32,6 +32,9 @@ func sbrGainRowRVV(dst, x *complex64, gain, nq *float32, noise *complex64, n int
 //go:noescape
 func psAllpassRowRVV(d, x, in2, w0, w1, w2, c *complex64, a, r *float32, n int)
 
+//go:noescape
+func psHybridFIRRVV(out, buf, flt *complex64, n int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		if s == 1 {
@@ -80,6 +83,12 @@ func dspInit() {
 	psAllpassRow = func(d, x, in2, w0, w1, w2, c []complex64, a, r []float32) {
 		if n := len(d); n > 0 {
 			psAllpassRowRVV(&d[0], &x[:n][0], &in2[:n][0], &w0[:n][0], &w1[:n][0], &w2[:n][0], &c[:4*psAllpass34][0], &a[:3*psAllpass34][0], &r[:n][0], n)
+		}
+	}
+
+	psHybridFIR = func(out, buf []complex64, flt *[13]complex64) {
+		if n := len(out); n > 0 {
+			psHybridFIRRVV(&out[0], &buf[:n+12][0], &flt[0], n)
 		}
 	}
 }

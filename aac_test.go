@@ -757,3 +757,30 @@ func TestPSAllpassKernels(t *testing.T) {
 		}
 	}
 }
+
+func TestPSHybridKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(19, 20))
+	cv := func(n int) []complex64 {
+		v := make([]complex64, n)
+		for i := range v {
+			v[i] = complex(float32(rng.Float64()*2-1), float32(rng.Float64()*2-1))
+		}
+		return v
+	}
+
+	var flt [13]complex64
+	copy(flt[:], cv(13))
+	for n := 1; n <= sbrMaxSlots; n++ {
+		buf := cv(n + 12)
+		got, want := make([]complex64, n), make([]complex64, n)
+		psHybridFIR(got, buf, &flt)
+		psHybridFIRGo(want, buf, &flt)
+		for i := range want {
+			d := complex128(got[i] - want[i])
+			e := math.Hypot(real(d), imag(d))
+			if runtime.GOARCH == "amd64" && e != 0 || e > 1e-5 {
+				t.Fatalf("n=%d index %d: %v, want %v", n, i, got[i], want[i])
+			}
+		}
+	}
+}

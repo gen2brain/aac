@@ -97,6 +97,8 @@ type psHybrid struct {
 	filt  [5][12][13]complex64
 	q     [5]int
 	dest  [5][12]int
+	buf   [psLookahead + sbrMaxSlots + psLookahead]complex64
+	out   [sbrMaxSlots]complex64
 }
 
 type psAllpass struct {
@@ -650,7 +652,7 @@ func (p *psState) hybridAnalysis(x *[sbrMaxSlots + psLookahead][64]complex64, lf
 		}
 	}
 
-	var buf [psLookahead + sbrMaxSlots + psLookahead]complex64
+	buf, out := &h.buf, h.out[:lf]
 	for b := range h.split {
 		copy(buf[:psLookahead], h.hist[b][:])
 		for j := range lf + psLookahead {
@@ -658,14 +660,10 @@ func (p *psState) hybridAnalysis(x *[sbrMaxSlots + psLookahead][64]complex64, lf
 		}
 
 		for q := range h.q[b] {
-			flt := &h.filt[b][q]
+			psHybridFIR(out, buf[:lf+12], &h.filt[b][q])
 			dst := h.dest[b][q]
-			for n := range lf {
-				var acc complex64
-				for m := range 13 {
-					acc += flt[m] * buf[n+12-m]
-				}
-				p.s[n][dst] += acc
+			for n, v := range out {
+				p.s[n][dst] += v
 			}
 		}
 
@@ -744,6 +742,17 @@ func psAllpassRowGo(d, x, in2, w0, w1, w2, c []complex64, a, r []float32) {
 		u, w1[k] = psAllpassStage(u, w1[k], c[2*psAllpass34+k], a[psAllpass34+k])
 		u, w2[k] = psAllpassStage(u, w2[k], c[3*psAllpass34+k], a[2*psAllpass34+k])
 		d[k] = scale(u, r[k])
+	}
+}
+
+func psHybridFIRGo(out, buf []complex64, flt *[13]complex64) {
+	buf = buf[:len(out)+12]
+	for n := range out {
+		var acc complex64
+		for m, f := range flt {
+			acc += cmul(f, buf[n+12-m])
+		}
+		out[n] = acc
 	}
 }
 

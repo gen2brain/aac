@@ -32,6 +32,9 @@ func sbrGainRowNEON(dst, x *complex64, gain, nq *float32, noise *complex64, n in
 //go:noescape
 func psAllpassRowNEON(d, x, in2, w0, w1, w2, c *complex64, a, r *float32, n int)
 
+//go:noescape
+func psHybridFIRNEON(out, buf, flt *complex64, n int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		switch {
@@ -103,6 +106,16 @@ func dspInit() {
 		}
 		if n < len(d) {
 			psAllpassRowGo(d[n:], x[n:], in2[n:], w0[n:], w1[n:], w2[n:], c[n:], a[n:], r[n:])
+		}
+	}
+
+	psHybridFIR = func(out, buf []complex64, flt *[13]complex64) {
+		n := len(out) &^ 3
+		if n > 0 {
+			psHybridFIRNEON(&out[0], &buf[:n+12][0], &flt[0], n)
+		}
+		if n < len(out) {
+			psHybridFIRGo(out[n:], buf[n:], flt)
 		}
 	}
 }
