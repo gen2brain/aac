@@ -38,6 +38,12 @@ func psHybridFIRRVV(out, buf, flt *complex64, n int)
 //go:noescape
 func psMixRowRVV(l, r, s, d, hf, hd *complex64, t float32, n int)
 
+//go:noescape
+func qmfAnaPreRVV(re, im, u, tw *float32)
+
+//go:noescape
+func qmfAnaPostRVV(out *complex64, or, oi, tw *float32)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		if s == 1 {
@@ -99,5 +105,13 @@ func dspInit() {
 		if n := len(l); n > 0 {
 			psMixRowRVV(&l[0], &r[:n][0], &s[:n][0], &d[:n][0], &hf[:4*psMaxHyb][0], &hd[:4*psMaxHyb][0], t, n)
 		}
+	}
+
+	qmfAnaPre = func(re, im *[32]float32, u *[64]float32, tw *[6][32]float32) {
+		qmfAnaPreRVV(&re[0], &im[0], &u[0], &tw[0][0])
+	}
+
+	qmfAnaPost = func(out *[32]complex64, or, oi *[32]float32, tw *[6][32]float32) {
+		qmfAnaPostRVV(&out[0], &or[0], &oi[0], &tw[0][0])
 	}
 }

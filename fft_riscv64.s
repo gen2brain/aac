@@ -711,3 +711,95 @@ mixrow:
 	SUB        X23, X22
 	BNEZ       X22, mixrow
 	RET
+
+// func qmfAnaPreRVV(re, im, u, tw *float32)
+TEXT ·qmfAnaPreRVV(SB), NOSPLIT, $0-32
+	MOV re+0(FP), X10
+	MOV im+8(FP), X11
+	MOV u+16(FP), X12
+	MOV tw+24(FP), X13
+	ADD $128, X13, X14
+	MOV $32, X15
+
+anapre:
+	VSETVLI    X15, E32, M1, TA, MA, X16
+	VLSEG2E32V (X12), V0
+	VLE32V     (X13), V2
+	VLE32V     (X14), V3
+	VFMULVV    V0, V2, V4
+	VFMULVV    V1, V3, V5
+	VFSUBVV    V5, V4, V4
+	VSE32V     V4, (X10)
+	VFMULVV    V1, V2, V6
+	VFMULVV    V0, V3, V7
+	VFADDVV    V7, V6, V6
+	VSE32V     V6, (X11)
+	SLLI       $2, X16, X5
+	ADD        X5, X10
+	ADD        X5, X11
+	ADD        X5, X13
+	ADD        X5, X14
+	ADD        X5, X12
+	ADD        X5, X12
+	SUB        X16, X15
+	BNEZ       X15, anapre
+	RET
+
+// func qmfAnaPostRVV(out *complex64, or, oi, tw *float32)
+TEXT ·qmfAnaPostRVV(SB), NOSPLIT, $0-32
+	MOV out+0(FP), X10
+	MOV or+8(FP), X11
+	MOV oi+16(FP), X12
+	MOV tw+24(FP), X13
+	ADD $124, X11, X14
+	ADD $124, X12, X15
+	ADD $256, X13, X13
+	ADD $128, X13, X17
+	ADD $256, X13, X18
+	ADD $384, X13, X19
+	MOV $-4, X7
+	MOV $32, X20
+
+anapost:
+	VSETVLI    X20, E32, M1, TA, MA, X21
+	VLE32V     (X11), V0
+	VLE32V     (X12), V1
+	VLSE32V    (X14), X7, V2
+	VLSE32V    (X15), X7, V3
+	VFADDVV    V2, V0, V4
+	VFSUBVV    V3, V1, V5
+	VFSUBVV    V2, V0, V6
+	VFADDVV    V3, V1, V7
+	VLE32V     (X13), V8
+	VLE32V     (X17), V9
+	VLE32V     (X18), V10
+	VLE32V     (X19), V11
+	VFMULVV    V4, V8, V12
+	VFMULVV    V5, V9, V13
+	VFSUBVV    V13, V12, V12
+	VFMULVV    V6, V10, V13
+	VFMULVV    V7, V11, V14
+	VFSUBVV    V14, V13, V13
+	VFADDVV    V13, V12, V20
+	VFMULVV    V5, V8, V12
+	VFMULVV    V4, V9, V13
+	VFADDVV    V13, V12, V12
+	VFMULVV    V7, V10, V13
+	VFMULVV    V6, V11, V14
+	VFADDVV    V14, V13, V13
+	VFADDVV    V13, V12, V21
+	VSSEG2E32V V20, (X10)
+	SLLI       $2, X21, X5
+	ADD        X5, X10
+	ADD        X5, X10
+	ADD        X5, X11
+	ADD        X5, X12
+	SUB        X5, X14
+	SUB        X5, X15
+	ADD        X5, X13
+	ADD        X5, X17
+	ADD        X5, X18
+	ADD        X5, X19
+	SUB        X21, X20
+	BNEZ       X20, anapost
+	RET

@@ -813,3 +813,39 @@ func TestPSMixKernels(t *testing.T) {
 		}
 	}
 }
+
+func TestQMFTwiddleKernels(t *testing.T) {
+	initQMF()
+	rng := rand.New(rand.NewPCG(23, 24))
+	tw := &qmfAna.tw
+	exact := func(name string, got, want []float32) {
+		for i := range want {
+			if d := math.Abs(float64(got[i] - want[i])); runtime.GOARCH == "amd64" && d != 0 || d > 1e-5 {
+				t.Fatalf("%s index %d: %v, want %v", name, i, got[i], want[i])
+			}
+		}
+	}
+
+	for range 100 {
+		var u [64]float32
+		for i := range u {
+			u[i] = float32(rng.Float64()*2 - 1)
+		}
+		var gr, gi, wr, wi [32]float32
+		qmfAnaPre(&gr, &gi, &u, tw)
+		qmfAnaPreGo(&wr, &wi, &u, tw)
+		exact("pre re", gr[:], wr[:])
+		exact("pre im", gi[:], wi[:])
+
+		var or, oi [32]float32
+		for i := range or {
+			or[i], oi[i] = float32(rng.Float64()*2-1), float32(rng.Float64()*2-1)
+		}
+		var got, want [32]complex64
+		qmfAnaPost(&got, &or, &oi, tw)
+		qmfAnaPostGo(&want, &or, &oi, tw)
+		for i := range want {
+			exact("post", []float32{real(got[i]), imag(got[i])}, []float32{real(want[i]), imag(want[i])})
+		}
+	}
+}

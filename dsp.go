@@ -8,6 +8,8 @@ var (
 
 	qmfAnaWindow = qmfAnaWindowGo
 	qmfSynWindow = qmfSynWindowGo
+	qmfAnaPre    = qmfAnaPreGo
+	qmfAnaPost   = qmfAnaPostGo
 
 	sbrHFRow     = sbrHFRowGo
 	sbrGainRow   = sbrGainRowGo

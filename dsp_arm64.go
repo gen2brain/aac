@@ -38,6 +38,12 @@ func psHybridFIRNEON(out, buf, flt *complex64, n int)
 //go:noescape
 func psMixRowNEON(l, r, s, d, hf, hd *complex64, t float32, n int)
 
+//go:noescape
+func qmfAnaPreNEON(re, im, u, tw *float32)
+
+//go:noescape
+func qmfAnaPostNEON(out *complex64, or, oi, tw *float32)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		switch {
@@ -130,5 +136,13 @@ func dspInit() {
 		if n < len(l) {
 			psMixRowGo(l[n:], r[n:], s[n:], d[n:], hf[n:], hd[n:], t)
 		}
+	}
+
+	qmfAnaPre = func(re, im *[32]float32, u *[64]float32, tw *[6][32]float32) {
+		qmfAnaPreNEON(&re[0], &im[0], &u[0], &tw[0][0])
+	}
+
+	qmfAnaPost = func(out *[32]complex64, or, oi *[32]float32, tw *[6][32]float32) {
+		qmfAnaPostNEON(&out[0], &or[0], &oi[0], &tw[0][0])
 	}
 }

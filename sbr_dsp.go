@@ -79,9 +79,7 @@ type sbrState struct {
 
 type qmfAnalysis struct {
 	fft *fft
-	pre [32]complex64
-	a   [32]complex64
-	b   [32]complex64
+	tw  [6][32]float32
 	re  [32]float32
 	im  [32]float32
 }
@@ -147,13 +145,16 @@ func newQMFSynthesis(bands int) *qmfSynthesis {
 func initQMF() {
 	qmfOnce.Do(func() {
 		qmfAna = &qmfAnalysis{fft: newFFT(32)}
+		tw := &qmfAna.tw
 		for m := range 32 {
-			qmfAna.pre[m] = complex64(cis(math.Pi * float64(m) / 32))
+			c := complex64(cis(math.Pi * float64(m) / 32))
+			tw[0][m], tw[1][m] = real(c), imag(c)
 		}
 		for k := range 32 {
 			r := cis(-math.Pi * (float64(k) + 0.5) / 128)
-			qmfAna.a[k] = complex64(r)
-			qmfAna.b[k] = complex64(r * cis(math.Pi*float64(2*k+1)/64) * -1i)
+			a, b := complex64(r), complex64(r*cis(math.Pi*float64(2*k+1)/64)*-1i)
+			tw[2][k], tw[3][k] = real(a), imag(a)
+			tw[4][k], tw[5][k] = real(b), imag(b)
 		}
 		qmfSyn = newQMFSynthesis(64)
 		qmfDown = &qmfBank{fft: newFFT(64), pre: make([]complex64, 32), post: make([]complex64, 64), re: make([]float32, 64), im: make([]float32, 64)}
@@ -167,18 +168,24 @@ func initQMF() {
 }
 
 func (q *qmfAnalysis) analyze(u *[64]float32, out *[32]complex64) {
-	re, im := &q.re, &q.im
+	qmfAnaPre(&q.re, &q.im, u, &q.tw)
+	or, oi := q.fft.inverse(q.re[:], q.im[:])
+	qmfAnaPost(out, (*[32]float32)(or), (*[32]float32)(oi), &q.tw)
+}
+
+func qmfAnaPreGo(re, im *[32]float32, u *[64]float32, tw *[6][32]float32) {
 	for m := range 32 {
-		c := q.pre[m] * complex(u[2*m], u[2*m+1])
-		re[m], im[m] = real(c), imag(c)
+		pr, pi, ur, ui := tw[0][m], tw[1][m], u[2*m], u[2*m+1]
+		re[m], im[m] = pr*ur-pi*ui, pr*ui+pi*ur
 	}
+}
 
-	or, oi := q.fft.inverse(re[:], im[:])
-
+func qmfAnaPostGo(out *[32]complex64, or, oi *[32]float32, tw *[6][32]float32) {
 	for k := range 32 {
-		c := complex(or[k], oi[k])
-		d := complex(or[31-k], -oi[31-k])
-		out[k] = q.a[k]*(c+d) + q.b[k]*(c-d)
+		cr, ci, dr, di := or[k], oi[k], or[31-k], oi[31-k]
+		sr, si, tr, ti := cr+dr, ci-di, cr-dr, ci+di
+		ar, ai, br, bi := tw[2][k], tw[3][k], tw[4][k], tw[5][k]
+		out[k] = complex((ar*sr-ai*si)+(br*tr-bi*ti), (ar*si+ai*sr)+(br*ti+bi*tr))
 	}
 }
 

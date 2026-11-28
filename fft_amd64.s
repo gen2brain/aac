@@ -896,3 +896,96 @@ mixrow:
 
 	VZEROUPPER
 	RET
+
+// func qmfAnaPreAVX2(re, im, u, tw *float32)
+TEXT ·qmfAnaPreAVX2(SB), NOSPLIT, $0-32
+	MOVQ re+0(FP), DI
+	MOVQ im+8(FP), BX
+	MOVQ u+16(FP), SI
+	MOVQ tw+24(FP), DX
+	MOVQ $4, CX
+
+anapre:
+	VMOVUPS (SI), Y0
+	VMOVUPS 32(SI), Y1
+	VSHUFPS $0x88, Y1, Y0, Y2
+	VPERMPD $0xd8, Y2, Y2
+	VSHUFPS $0xdd, Y1, Y0, Y3
+	VPERMPD $0xd8, Y3, Y3
+	VMOVUPS (DX), Y4
+	VMOVUPS 128(DX), Y5
+	VMULPS  Y2, Y4, Y6
+	VMULPS  Y3, Y5, Y7
+	VSUBPS  Y7, Y6, Y6
+	VMOVUPS Y6, (DI)
+	VMULPS  Y3, Y4, Y8
+	VMULPS  Y2, Y5, Y9
+	VADDPS  Y9, Y8, Y8
+	VMOVUPS Y8, (BX)
+	ADDQ    $32, DI
+	ADDQ    $32, BX
+	ADDQ    $64, SI
+	ADDQ    $32, DX
+	DECQ    CX
+	JNZ     anapre
+
+	VZEROUPPER
+	RET
+
+// func qmfAnaPostAVX2(out *complex64, or, oi, tw *float32)
+TEXT ·qmfAnaPostAVX2(SB), NOSPLIT, $0-32
+	MOVQ    out+0(FP), DI
+	MOVQ    or+8(FP), R8
+	MOVQ    oi+16(FP), R9
+	MOVQ    tw+24(FP), DX
+	LEAQ    96(R8), R10
+	LEAQ    96(R9), R11
+	VMOVDQU reverse8<>(SB), Y15
+	MOVQ    $4, CX
+
+anapost:
+	VMOVUPS (R8), Y0
+	VMOVUPS (R9), Y1
+	VMOVUPS (R10), Y2
+	VPERMPS Y2, Y15, Y2
+	VMOVUPS (R11), Y3
+	VPERMPS Y3, Y15, Y3
+	VADDPS  Y2, Y0, Y4
+	VSUBPS  Y3, Y1, Y5
+	VSUBPS  Y2, Y0, Y6
+	VADDPS  Y3, Y1, Y7
+	VMOVUPS 256(DX), Y8
+	VMOVUPS 384(DX), Y9
+	VMOVUPS 512(DX), Y10
+	VMOVUPS 640(DX), Y11
+	VMULPS  Y4, Y8, Y0
+	VMULPS  Y5, Y9, Y1
+	VSUBPS  Y1, Y0, Y0
+	VMULPS  Y6, Y10, Y2
+	VMULPS  Y7, Y11, Y3
+	VSUBPS  Y3, Y2, Y2
+	VADDPS  Y2, Y0, Y0
+	VMULPS  Y5, Y8, Y1
+	VMULPS  Y4, Y9, Y2
+	VADDPS  Y2, Y1, Y1
+	VMULPS  Y7, Y10, Y2
+	VMULPS  Y6, Y11, Y3
+	VADDPS  Y3, Y2, Y2
+	VADDPS  Y2, Y1, Y1
+	VUNPCKLPS  Y1, Y0, Y2
+	VUNPCKHPS  Y1, Y0, Y3
+	VPERM2F128 $0x20, Y3, Y2, Y4
+	VPERM2F128 $0x31, Y3, Y2, Y5
+	VMOVUPS    Y4, (DI)
+	VMOVUPS    Y5, 32(DI)
+	ADDQ       $64, DI
+	ADDQ       $32, R8
+	ADDQ       $32, R9
+	SUBQ       $32, R10
+	SUBQ       $32, R11
+	ADDQ       $32, DX
+	DECQ       CX
+	JNZ        anapost
+
+	VZEROUPPER
+	RET

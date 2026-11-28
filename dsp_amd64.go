@@ -40,6 +40,12 @@ func psHybridFIRAVX2(out, buf, flt *complex64, n int)
 func psMixRowAVX2(l, r, s, d, hf, hd *complex64, t float32, n int)
 
 //go:noescape
+func qmfAnaPreAVX2(re, im, u, tw *float32)
+
+//go:noescape
+func qmfAnaPostAVX2(out *complex64, or, oi, tw *float32)
+
+//go:noescape
 func dct4PreAVX2(re, im, in, tr, ti *float32, m int)
 
 //go:noescape
@@ -65,6 +71,14 @@ func dspInit() {
 
 	qmfAnaWindow = func(u *[64]float32, x []float32, w *[320]float32) {
 		qmfAnaWindowAVX2(&u[0], &x[:320][0], &w[0])
+	}
+
+	qmfAnaPre = func(re, im *[32]float32, u *[64]float32, tw *[6][32]float32) {
+		qmfAnaPreAVX2(&re[0], &im[0], &u[0], &tw[0][0])
+	}
+
+	qmfAnaPost = func(out *[32]complex64, or, oi *[32]float32, tw *[6][32]float32) {
+		qmfAnaPostAVX2(&out[0], &or[0], &oi[0], &tw[0][0])
 	}
 
 	qmfSynWindow = func(out, v []float32) {
