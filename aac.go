@@ -153,7 +153,7 @@ func NewDecoder(c Config) (*Decoder, error) {
 	return d, nil
 }
 
-// Config returns the configuration the decoder was created with.
+// Config returns the current stream configuration, updated as implicit SBR and PS are found.
 func (d *Decoder) Config() Config { return d.cfg }
 
 func (d *Decoder) setSlots(s []slot, channels int) {

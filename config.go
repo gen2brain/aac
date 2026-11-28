@@ -14,7 +14,7 @@ type Config struct {
 	ObjectType int
 	// SampleRate is the sampling rate of the core coder.
 	SampleRate int
-	// Channels is the number of output channels.
+	// Channels is the number of channels; Decoder.Config reports 2 for mono HE-AAC.
 	Channels int
 	// ChannelConfig is the channel configuration, 0 when a program config element gives the layout.
 	ChannelConfig int
