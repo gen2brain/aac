@@ -68,6 +68,9 @@ func winSubRevRVV(d, a, s, w *float32, n int)
 //go:noescape
 func interleave2RVV(dst, a, b *float32, n int)
 
+//go:noescape
+func fft32RVV(xr, xi, yr, yi, tw *float32)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		if s == 1 {
@@ -181,5 +184,9 @@ func dspInit() {
 		if n := len(a); n > 0 {
 			interleave2RVV(&dst[:2*n][0], &a[0], &b[:n][0], n)
 		}
+	}
+
+	fft32 = func(xr, xi, yr, yi []float32, tw *[12][8]float32) {
+		fft32RVV(&xr[:32][0], &xi[:32][0], &yr[:32][0], &yi[:32][0], &tw[0][0])
 	}
 }

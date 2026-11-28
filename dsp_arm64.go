@@ -68,6 +68,9 @@ func winSubRevNEON(d, a, s, w *float32, n int)
 //go:noescape
 func interleave2NEON(dst, a, b *float32, n int)
 
+//go:noescape
+func fft32NEON(xr, xi, yr, yi, tw *float32)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		switch {
@@ -236,5 +239,9 @@ func dspInit() {
 		if n < len(a) {
 			interleave2Go(dst[2*n:], a[n:], b[n:])
 		}
+	}
+
+	fft32 = func(xr, xi, yr, yi []float32, tw *[12][8]float32) {
+		fft32NEON(&xr[:32][0], &xi[:32][0], &yr[:32][0], &yi[:32][0], &tw[0][0])
 	}
 }

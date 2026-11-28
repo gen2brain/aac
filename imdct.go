@@ -15,6 +15,7 @@ type fft struct {
 	n      int
 	stages []fftStage
 	re, im []float32
+	tw32   *[12][8]float32
 }
 
 func newFFT(n int) *fft {
@@ -40,10 +41,27 @@ func newFFT(n int) *fft {
 		cur, s = m, s*r
 	}
 
+	if n == 32 {
+		f.tw32 = new([12][8]float32)
+		w0, w1 := f.stages[0].w, f.stages[1].w
+		for r := range 6 {
+			copy(f.tw32[r][:], w0[8*r:8*r+8])
+			for l := range 8 {
+				f.tw32[6+r][l] = w1[2*r+l/4]
+			}
+		}
+	}
+
 	return f
 }
 
 func (f *fft) inverse(re, im []float32) ([]float32, []float32) {
+	if f.tw32 != nil && fft32 != nil {
+		fft32(re[:32], im[:32], f.re, f.im, f.tw32)
+
+		return f.re, f.im
+	}
+
 	xr, xi := re[:f.n], im[:f.n]
 	yr, yi := f.re, f.im
 

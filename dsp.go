@@ -5,6 +5,9 @@ var (
 	fftRadix4 = fftRadix4Go
 	dct4Pre   = dct4PreGo
 	dct4Post  = dct4PostGo
+
+	fft32 func(xr, xi, yr, yi []float32, tw *[12][8]float32)
+
 	winAdd    = winAddGo
 	winSub    = winSubGo
 	winSubRev = winSubRevGo

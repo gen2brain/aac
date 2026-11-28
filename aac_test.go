@@ -998,3 +998,51 @@ func TestInterleaveKernels(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkFFT(b *testing.B) {
+	for _, n := range []int{32, 64, 256, 512} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			f := newFFT(n)
+			re, im := make([]float32, n), make([]float32, n)
+			for i := range re {
+				re[i], im[i] = float32(i%7)-3, float32(i%5)-2
+			}
+			for range b.N {
+				f.inverse(re, im)
+			}
+		})
+	}
+}
+
+func TestFFT32Kernel(t *testing.T) {
+	if fft32 == nil {
+		t.Skip("no fft32 kernel")
+	}
+	rng := rand.New(rand.NewPCG(33, 34))
+	f := newFFT(32)
+	for range 200 {
+		re, im := make([]float32, 32), make([]float32, 32)
+		for i := range re {
+			re[i], im[i] = float32(rng.Float64()*2-1), float32(rng.Float64()*2-1)
+		}
+		gr, gi := f.inverse(slices.Clone(re), slices.Clone(im))
+		gr, gi = slices.Clone(gr), slices.Clone(gi)
+
+		xr, xi, yr, yi := re, im, make([]float32, 32), make([]float32, 32)
+		for _, st := range f.stages {
+			if st.radix == 2 {
+				fftRadix2Go(xr, xi, yr, yi, st.w, st.s, st.m)
+			} else {
+				fftRadix4Go(xr, xi, yr, yi, st.w, st.s, st.m)
+			}
+			xr, xi, yr, yi = yr, yi, xr, xi
+		}
+		for i := range 32 {
+			for _, p := range [][2]float32{{gr[i], xr[i]}, {gi[i], xi[i]}} {
+				if d := math.Abs(float64(p[0] - p[1])); runtime.GOARCH == "amd64" && d != 0 || d > 1e-5 {
+					t.Fatalf("index %d: %v, want %v", i, p[0], p[1])
+				}
+			}
+		}
+	}
+}

@@ -968,3 +968,103 @@ ilv2:
 	SUBS   $1, R3
 	BNE    ilv2
 	RET
+
+#define FFT32BFLYN \
+	VFADD V2.S4, V0.S4, V8.S4 \
+	VFADD V6.S4, V4.S4, V9.S4 \
+	VFSUB V2.S4, V0.S4, V10.S4 \
+	VFSUB V6.S4, V4.S4, V11.S4 \
+	VFADD V3.S4, V1.S4, V12.S4 \
+	VFADD V7.S4, V5.S4, V13.S4 \
+	VFSUB V5.S4, V7.S4, V14.S4 \
+	VFSUB V3.S4, V1.S4, V15.S4 \
+	VFADD V12.S4, V8.S4, V0.S4 \
+	VFADD V13.S4, V9.S4, V4.S4 \
+	VFADD V14.S4, V10.S4, V1.S4 \
+	VFADD V15.S4, V11.S4, V5.S4 \
+	VFSUB V12.S4, V8.S4, V2.S4 \
+	VFSUB V13.S4, V9.S4, V6.S4 \
+	VFSUB V14.S4, V10.S4, V3.S4 \
+	VFSUB V15.S4, V11.S4, V7.S4
+
+#define FFT32CMULN(vr, vi, wr, wi) \
+	ADD   $wr, R4, R5 \
+	VLD1  (R5), [V28.S4] \
+	ADD   $wi, R4, R5 \
+	VLD1  (R5), [V29.S4] \
+	VFMUL V28.S4, vr, V24.S4 \
+	VFMUL V29.S4, vi, V25.S4 \
+	VFMUL V29.S4, vr, V26.S4 \
+	VFMUL V28.S4, vi, V27.S4 \
+	VFSUB V25.S4, V24.S4, vr \
+	VFADD V27.S4, V26.S4, vi
+
+#define FFT32LDN(base, a, b, c, d, r0, r1, r2, r3) \
+	ADD  $a, base, R5 \
+	VLD1 (R5), [r0] \
+	ADD  $b, base, R5 \
+	VLD1 (R5), [r1] \
+	ADD  $c, base, R5 \
+	VLD1 (R5), [r2] \
+	ADD  $d, base, R5 \
+	VLD1 (R5), [r3]
+
+#define FFT32STAGE1N(h) \
+	FFT32LDN(R0, (16*h), (32+16*h), (64+16*h), (96+16*h), V0.S4, V1.S4, V2.S4, V3.S4) \
+	FFT32LDN(R1, (16*h), (32+16*h), (64+16*h), (96+16*h), V4.S4, V5.S4, V6.S4, V7.S4) \
+	FFT32BFLYN \
+	FFT32CMULN(V1.S4, V5.S4, (16*h), (32+16*h)) \
+	FFT32CMULN(V2.S4, V6.S4, (64+16*h), (96+16*h)) \
+	FFT32CMULN(V3.S4, V7.S4, (128+16*h), (160+16*h)) \
+	ADD  $(64*h), R2, R5 \
+	VST4 [V0.S4, V1.S4, V2.S4, V3.S4], (R5) \
+	ADD  $(64*h), R3, R5 \
+	VST4 [V4.S4, V5.S4, V6.S4, V7.S4], (R5)
+
+#define FFT32STAGE2N(p) \
+	FFT32LDN(R2, (16*p), (32+16*p), (64+16*p), (96+16*p), V0.S4, V1.S4, V2.S4, V3.S4) \
+	FFT32LDN(R3, (16*p), (32+16*p), (64+16*p), (96+16*p), V4.S4, V5.S4, V6.S4, V7.S4) \
+	FFT32BFLYN \
+	FFT32CMULN(V1.S4, V5.S4, (192+16*p), (224+16*p)) \
+	FFT32CMULN(V2.S4, V6.S4, (256+16*p), (288+16*p)) \
+	FFT32CMULN(V3.S4, V7.S4, (320+16*p), (352+16*p))
+
+#define FFT32OUTN(a, b, base, k) \
+	VFADD b, a, V24.S4 \
+	VFSUB b, a, V25.S4 \
+	ADD   $(16*k), base, R5 \
+	VST1  [V24.S4], (R5) \
+	ADD   $(64+16*k), base, R5 \
+	VST1  [V25.S4], (R5)
+
+// func fft32NEON(xr, xi, yr, yi, tw *float32)
+TEXT ·fft32NEON(SB), NOSPLIT, $0-40
+	MOVD xr+0(FP), R0
+	MOVD xi+8(FP), R1
+	MOVD yr+16(FP), R2
+	MOVD yi+24(FP), R3
+	MOVD tw+32(FP), R4
+
+	FFT32STAGE1N(0)
+	FFT32STAGE1N(1)
+
+	FFT32STAGE2N(0)
+	VMOV V0.B16, V16.B16
+	VMOV V1.B16, V17.B16
+	VMOV V2.B16, V18.B16
+	VMOV V3.B16, V19.B16
+	VMOV V4.B16, V20.B16
+	VMOV V5.B16, V21.B16
+	VMOV V6.B16, V22.B16
+	VMOV V7.B16, V23.B16
+	FFT32STAGE2N(1)
+
+	FFT32OUTN(V16.S4, V0.S4, R2, 0)
+	FFT32OUTN(V17.S4, V1.S4, R2, 1)
+	FFT32OUTN(V18.S4, V2.S4, R2, 2)
+	FFT32OUTN(V19.S4, V3.S4, R2, 3)
+	FFT32OUTN(V20.S4, V4.S4, R3, 0)
+	FFT32OUTN(V21.S4, V5.S4, R3, 1)
+	FFT32OUTN(V22.S4, V6.S4, R3, 2)
+	FFT32OUTN(V23.S4, V7.S4, R3, 3)
+	RET
