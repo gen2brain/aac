@@ -13,6 +13,7 @@ var (
 	sbrGainRow   = sbrGainRowGo
 	psAllpassRow = psAllpassRowGo
 	psHybridFIR  = psHybridFIRGo
+	psMixRow     = psMixRowGo
 )
 
 func init() {

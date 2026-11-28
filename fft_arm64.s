@@ -592,3 +592,60 @@ hybfir:
 	SUBS   $1, R3
 	BNE    hybfir
 	RET
+
+#define MIXCOEFNEON(fp, dp, re, im) \
+	VLD2.P 32(dp), [V8.S4, V9.S4] \
+	VLD2.P 32(fp), [V10.S4, V11.S4] \
+	VFMUL  V12.S4, V8.S4, V8.S4 \
+	VFMUL  V12.S4, V9.S4, V9.S4 \
+	VFADD  V8.S4, V10.S4, re \
+	VFADD  V9.S4, V11.S4, im
+
+#define MIXOUTNEON(ar, ai, br, bi, dst) \
+	VFMUL  V16.S4, ar, V8.S4 \
+	VFMUL  V17.S4, ai, V9.S4 \
+	VFSUB  V9.S4, V8.S4, V8.S4 \
+	VFMUL  V18.S4, br, V10.S4 \
+	VFMUL  V19.S4, bi, V11.S4 \
+	VFSUB  V11.S4, V10.S4, V10.S4 \
+	VFADD  V10.S4, V8.S4, V20.S4 \
+	VFMUL  V17.S4, ar, V8.S4 \
+	VFMUL  V16.S4, ai, V9.S4 \
+	VFADD  V9.S4, V8.S4, V8.S4 \
+	VFMUL  V19.S4, br, V10.S4 \
+	VFMUL  V18.S4, bi, V11.S4 \
+	VFADD  V11.S4, V10.S4, V10.S4 \
+	VFADD  V10.S4, V8.S4, V21.S4 \
+	VST2.P [V20.S4, V21.S4], 32(dst)
+
+// func psMixRowNEON(l, r, s, d, hf, hd *complex64, t float32, n int)
+TEXT ·psMixRowNEON(SB), NOSPLIT, $0-64
+	MOVD  l+0(FP), R0
+	MOVD  r+8(FP), R1
+	MOVD  s+16(FP), R2
+	MOVD  d+24(FP), R3
+	MOVD  hf+32(FP), R4
+	MOVD  hd+40(FP), R8
+	MOVWU t+48(FP), R13
+	VDUP  R13, V12.S4
+	MOVD  n+56(FP), R12
+	ADD   $728, R4, R5
+	ADD   $1456, R4, R6
+	ADD   $2184, R4, R7
+	ADD   $728, R8, R9
+	ADD   $1456, R8, R10
+	ADD   $2184, R8, R11
+	LSR   $2, R12
+
+mixrow:
+	MIXCOEFNEON(R4, R8, V0.S4, V1.S4)
+	MIXCOEFNEON(R5, R9, V2.S4, V3.S4)
+	MIXCOEFNEON(R6, R10, V4.S4, V5.S4)
+	MIXCOEFNEON(R7, R11, V6.S4, V7.S4)
+	VLD2.P 32(R2), [V16.S4, V17.S4]
+	VLD2.P 32(R3), [V18.S4, V19.S4]
+	MIXOUTNEON(V0.S4, V1.S4, V4.S4, V5.S4, R0)
+	MIXOUTNEON(V2.S4, V3.S4, V6.S4, V7.S4, R1)
+	SUBS   $1, R12
+	BNE    mixrow
+	RET

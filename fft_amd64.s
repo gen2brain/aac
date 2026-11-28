@@ -852,3 +852,47 @@ hybfir:
 
 	VZEROUPPER
 	RET
+
+#define MIXCOEFAVX2(off, dst) \
+	VMOVUPS off(R11), dst \
+	VMULPS  Y12, dst, dst \
+	VADDPS  off(R10), dst, dst
+
+// func psMixRowAVX2(l, r, s, d, hf, hd *complex64, t float32, n int)
+TEXT ·psMixRowAVX2(SB), NOSPLIT, $0-64
+	MOVQ         l+0(FP), DI
+	MOVQ         r+8(FP), SI
+	MOVQ         s+16(FP), R8
+	MOVQ         d+24(FP), R9
+	MOVQ         hf+32(FP), R10
+	MOVQ         hd+40(FP), R11
+	VBROADCASTSS t+48(FP), Y12
+	MOVQ         n+56(FP), CX
+	SHRQ         $2, CX
+
+mixrow:
+	MIXCOEFAVX2(0, Y0)
+	MIXCOEFAVX2(728, Y1)
+	MIXCOEFAVX2(1456, Y2)
+	MIXCOEFAVX2(2184, Y3)
+	VMOVUPS (R8), Y8
+	VMOVUPS (R9), Y9
+	CMULAVX2(Y0, Y8, Y4)
+	CMULAVX2(Y2, Y9, Y5)
+	VADDPS  Y5, Y4, Y4
+	VMOVUPS Y4, (DI)
+	CMULAVX2(Y1, Y8, Y6)
+	CMULAVX2(Y3, Y9, Y7)
+	VADDPS  Y7, Y6, Y6
+	VMOVUPS Y6, (SI)
+	ADDQ    $32, DI
+	ADDQ    $32, SI
+	ADDQ    $32, R8
+	ADDQ    $32, R9
+	ADDQ    $32, R10
+	ADDQ    $32, R11
+	DECQ    CX
+	JNZ     mixrow
+
+	VZEROUPPER
+	RET

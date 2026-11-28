@@ -35,6 +35,9 @@ func psAllpassRowNEON(d, x, in2, w0, w1, w2, c *complex64, a, r *float32, n int)
 //go:noescape
 func psHybridFIRNEON(out, buf, flt *complex64, n int)
 
+//go:noescape
+func psMixRowNEON(l, r, s, d, hf, hd *complex64, t float32, n int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		switch {
@@ -116,6 +119,16 @@ func dspInit() {
 		}
 		if n < len(out) {
 			psHybridFIRGo(out[n:], buf[n:], flt)
+		}
+	}
+
+	psMixRow = func(l, r, s, d, hf, hd []complex64, t float32) {
+		n := len(l) &^ 3
+		if n > 0 {
+			psMixRowNEON(&l[0], &r[:n][0], &s[:n][0], &d[:n][0], &hf[:4*psMaxHyb][0], &hd[:4*psMaxHyb][0], t, n)
+		}
+		if n < len(l) {
+			psMixRowGo(l[n:], r[n:], s[n:], d[n:], hf[n:], hd[n:], t)
 		}
 	}
 }

@@ -138,7 +138,7 @@ type psState struct {
 
 	s, d, l, r [sbrMaxSlots][psMaxHyb]complex64
 	ratio      [psMaxHyb]float32
-	hSlot      [sbrMaxSlots][psMaxPar][4]complex64
+	hf, hd     [4 * psMaxHyb]complex64
 }
 
 func initPSHuff() {
@@ -871,81 +871,71 @@ func (p *psState) envelope(e int, out *[psMaxPar][4]complex64) {
 
 func (p *psState) mix(lf int) {
 	f := &p.frame
-	nb := p.nrPar()
-
 	if f.numEnv == 0 {
-		for n := range lf {
-			p.hSlot[n] = p.hPrev
-		}
-	} else {
-		from := p.hPrev
-		nFrom := -1
-		for e := range f.numEnv {
-			ne := lf*(e+1)/f.numEnv - 1
-			if f.class {
-				ne = min(f.border[e], lf-1)
-			}
+		p.expand(&p.hPrev, &p.hPrev)
+		p.mixSlots(0, lf, -1, 0)
 
-			var to [psMaxPar][4]complex64
-			p.envelope(e, &to)
-
-			den := float32(max(ne-nFrom, 1))
-			for n := max(nFrom+1, 0); n <= min(ne, lf-1); n++ {
-				t := complex(float32(n-nFrom)/den, 0)
-				for b := range nb {
-					for c := range 4 {
-						p.hSlot[n][b][c] = from[b][c] + (to[b][c]-from[b][c])*t
-					}
-				}
-			}
-			from, nFrom = to, ne
-		}
-		for n := max(nFrom+1, 0); n < lf; n++ {
-			p.hSlot[n] = from
-		}
-		p.hPrev = from
+		return
 	}
 
+	from := p.hPrev
+	nFrom := -1
+	for e := range f.numEnv {
+		ne := lf*(e+1)/f.numEnv - 1
+		if f.class {
+			ne = min(f.border[e], lf-1)
+		}
+
+		var to [psMaxPar][4]complex64
+		p.envelope(e, &to)
+
+		p.expand(&from, &to)
+		p.mixSlots(max(nFrom+1, 0), min(ne, lf-1)+1, nFrom, float32(max(ne-nFrom, 1)))
+		from, nFrom = to, ne
+	}
+	if nFrom+1 < lf {
+		p.expand(&from, &from)
+		p.mixSlots(max(nFrom+1, 0), lf, -1, 0)
+	}
+	p.hPrev = from
+}
+
+func (p *psState) expand(from, to *[psMaxPar][4]complex64) {
 	nh, _, _, _ := p.consts()
 	bk := p.bk()[:nh]
-
-	flat := true
-	for n := range lf {
-		for b := range nb {
-			for c := range 4 {
-				flat = flat && imag(p.hSlot[n][b][c]) == 0
+	for k, b := range bk {
+		conj := conjBand(p.is34, k)
+		for c := range 4 {
+			v, d := from[b][c], to[b][c]-from[b][c]
+			if conj {
+				v, d = complex(real(v), -imag(v)), complex(real(d), -imag(d))
 			}
+			p.hf[c*psMaxHyb+k], p.hd[c*psMaxHyb+k] = v, d
 		}
 	}
+}
 
-	for n := range lf {
-		hs := &p.hSlot[n]
-		sr, dr := p.s[n][:nh], p.d[n][:nh]
-		lr, rr := p.l[n][:nh], p.r[n][:nh]
-
-		if flat {
-			for k := range nh {
-				h := &hs[bk[k]]
-				h0, h1, h2, h3 := real(h[0]), real(h[1]), real(h[2]), real(h[3])
-				s, d := sr[k], dr[k]
-				lr[k] = complex(h0*real(s)+h2*real(d), h0*imag(s)+h2*imag(d))
-				rr[k] = complex(h1*real(s)+h3*real(d), h1*imag(s)+h3*imag(d))
-			}
-
-			continue
+func (p *psState) mixSlots(lo, hi, nFrom int, den float32) {
+	nh, _, _, _ := p.consts()
+	for n := lo; n < hi; n++ {
+		var t float32
+		if den != 0 {
+			t = float32(n-nFrom) / den
 		}
+		psMixRow(p.l[n][:nh], p.r[n][:nh], p.s[n][:nh], p.d[n][:nh], p.hf[:], p.hd[:], t)
+	}
+}
 
-		for k := range nh {
-			h := hs[bk[k]]
-			if conjBand(p.is34, k) {
-				for c := range h {
-					h[c] = complex(real(h[c]), -imag(h[c]))
-				}
-			}
-			s, d := sr[k], dr[k]
-			lr[k] = h[0]*s + h[2]*d
-			rr[k] = h[1]*s + h[3]*d
-		}
+func psMixRowGo(l, r, s, d, hf, hd []complex64, t float32) {
+	n := len(l)
+	r, s, d = r[:n], s[:n], d[:n]
+	f0, f1, f2, f3 := hf[:n], hf[psMaxHyb:psMaxHyb+n], hf[2*psMaxHyb:2*psMaxHyb+n], hf[3*psMaxHyb:3*psMaxHyb+n]
+	d0, d1, d2, d3 := hd[:n], hd[psMaxHyb:psMaxHyb+n], hd[2*psMaxHyb:2*psMaxHyb+n], hd[3*psMaxHyb:3*psMaxHyb+n]
+	for k := range l {
+		h0, h1 := f0[k]+scale(d0[k], t), f1[k]+scale(d1[k], t)
+		h2, h3 := f2[k]+scale(d2[k], t), f3[k]+scale(d3[k], t)
+		l[k] = cmul(h0, s[k]) + cmul(h2, d[k])
+		r[k] = cmul(h1, s[k]) + cmul(h3, d[k])
 	}
 }
 

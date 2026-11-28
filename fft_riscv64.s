@@ -642,3 +642,72 @@ hybfir:
 	SUB        X14, X13
 	BNEZ       X13, hybfir
 	RET
+
+#define MIXCOEFRVV(fp, dp, re, im) \
+	VLSEG2E32V (dp), V8 \
+	VLSEG2E32V (fp), V10 \
+	VFMULVF    F0, V8, V8 \
+	VFMULVF    F0, V9, V9 \
+	VFADDVV    V8, V10, re \
+	VFADDVV    V9, V11, im
+
+#define MIXOUTRVV(ar, ai, br, bi, dst) \
+	VFMULVV    V16, ar, V8 \
+	VFMULVV    V17, ai, V9 \
+	VFSUBVV    V9, V8, V8 \
+	VFMULVV    V18, br, V10 \
+	VFMULVV    V19, bi, V11 \
+	VFSUBVV    V11, V10, V10 \
+	VFADDVV    V10, V8, V20 \
+	VFMULVV    V17, ar, V8 \
+	VFMULVV    V16, ai, V9 \
+	VFADDVV    V9, V8, V8 \
+	VFMULVV    V19, br, V10 \
+	VFMULVV    V18, bi, V11 \
+	VFADDVV    V11, V10, V10 \
+	VFADDVV    V10, V8, V21 \
+	VSSEG2E32V V20, (dst)
+
+// func psMixRowRVV(l, r, s, d, hf, hd *complex64, t float32, n int)
+TEXT ·psMixRowRVV(SB), NOSPLIT, $0-64
+	MOV  l+0(FP), X10
+	MOV  r+8(FP), X11
+	MOV  s+16(FP), X12
+	MOV  d+24(FP), X13
+	MOV  hf+32(FP), X14
+	MOV  hd+40(FP), X18
+	MOVF t+48(FP), F0
+	MOV  n+56(FP), X22
+	ADD  $728, X14, X15
+	ADD  $1456, X14, X16
+	ADD  $2184, X14, X17
+	ADD  $728, X18, X19
+	ADD  $1456, X18, X20
+	ADD  $2184, X18, X21
+
+mixrow:
+	VSETVLI    X22, E32, M1, TA, MA, X23
+	MIXCOEFRVV(X14, X18, V0, V1)
+	MIXCOEFRVV(X15, X19, V2, V3)
+	MIXCOEFRVV(X16, X20, V4, V5)
+	MIXCOEFRVV(X17, X21, V6, V7)
+	VLSEG2E32V (X12), V16
+	VLSEG2E32V (X13), V18
+	MIXOUTRVV(V0, V1, V4, V5, X10)
+	MIXOUTRVV(V2, V3, V6, V7, X11)
+	SLLI       $3, X23, X5
+	ADD        X5, X10
+	ADD        X5, X11
+	ADD        X5, X12
+	ADD        X5, X13
+	ADD        X5, X14
+	ADD        X5, X15
+	ADD        X5, X16
+	ADD        X5, X17
+	ADD        X5, X18
+	ADD        X5, X19
+	ADD        X5, X20
+	ADD        X5, X21
+	SUB        X23, X22
+	BNEZ       X22, mixrow
+	RET

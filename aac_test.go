@@ -784,3 +784,32 @@ func TestPSHybridKernels(t *testing.T) {
 		}
 	}
 }
+
+func TestPSMixKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(21, 22))
+	cv := func(n int) []complex64 {
+		v := make([]complex64, n)
+		for i := range v {
+			v[i] = complex(float32(rng.Float64()*2-1), float32(rng.Float64()*2-1))
+		}
+		return v
+	}
+
+	hf, hd := cv(4*psMaxHyb), cv(4*psMaxHyb)
+	for n := 1; n <= psMaxHyb; n++ {
+		s, d := cv(n), cv(n)
+		tt := float32(rng.Float64())
+		gl, gr := make([]complex64, n), make([]complex64, n)
+		wl, wr := make([]complex64, n), make([]complex64, n)
+		psMixRow(gl, gr, s, d, hf, hd, tt)
+		psMixRowGo(wl, wr, s, d, hf, hd, tt)
+		for i := range n {
+			for _, p := range [][2]complex64{{gl[i], wl[i]}, {gr[i], wr[i]}} {
+				e := complex128(p[0] - p[1])
+				if v := math.Hypot(real(e), imag(e)); runtime.GOARCH == "amd64" && v != 0 || v > 1e-5 {
+					t.Fatalf("n=%d index %d: %v, want %v", n, i, p[0], p[1])
+				}
+			}
+		}
+	}
+}
