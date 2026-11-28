@@ -10,8 +10,8 @@ TEXT ·fft4FirstNEON(SB), NOSPLIT, $0-48
 	MOVD yi+24(FP), R3
 	MOVD w+32(FP), R4
 	MOVD m+40(FP), R5
-	LSL  $2, R5, R6 // M = 4m bytes
-	MOVD $0, R7     // 4p bytes
+	LSL  $2, R5, R6
+	MOVD $0, R7
 
 first:
 	ADD  R7, R0, R8
@@ -31,57 +31,57 @@ first:
 	VLD1 (R8), [V3.S4]
 	VLD1 (R9), [V7.S4]
 
-	VFADD V2.S4, V0.S4, V8.S4  // t0r
-	VFADD V6.S4, V4.S4, V9.S4  // t0i
-	VFSUB V2.S4, V0.S4, V10.S4 // t1r
-	VFSUB V6.S4, V4.S4, V11.S4 // t1i
-	VFADD V3.S4, V1.S4, V12.S4 // t2r
-	VFADD V7.S4, V5.S4, V13.S4 // t2i
-	VFSUB V5.S4, V7.S4, V14.S4 // t3r = i3 - i1
-	VFSUB V3.S4, V1.S4, V15.S4 // t3i = r1 - r3
+	VFADD V2.S4, V0.S4, V8.S4
+	VFADD V6.S4, V4.S4, V9.S4
+	VFSUB V2.S4, V0.S4, V10.S4
+	VFSUB V6.S4, V4.S4, V11.S4
+	VFADD V3.S4, V1.S4, V12.S4
+	VFADD V7.S4, V5.S4, V13.S4
+	VFSUB V5.S4, V7.S4, V14.S4
+	VFSUB V3.S4, V1.S4, V15.S4
 
-	VFADD V12.S4, V8.S4, V16.S4 // y0r
-	VFADD V13.S4, V9.S4, V20.S4 // y0i
-	VFADD V14.S4, V10.S4, V0.S4 // y1r pre
-	VFADD V15.S4, V11.S4, V1.S4 // y1i pre
-	VFSUB V12.S4, V8.S4, V2.S4  // y2r pre
-	VFSUB V13.S4, V9.S4, V3.S4  // y2i pre
-	VFSUB V14.S4, V10.S4, V4.S4 // y3r pre
-	VFSUB V15.S4, V11.S4, V5.S4 // y3i pre
+	VFADD V12.S4, V8.S4, V16.S4
+	VFADD V13.S4, V9.S4, V20.S4
+	VFADD V14.S4, V10.S4, V0.S4
+	VFADD V15.S4, V11.S4, V1.S4
+	VFSUB V12.S4, V8.S4, V2.S4
+	VFSUB V13.S4, V9.S4, V3.S4
+	VFSUB V14.S4, V10.S4, V4.S4
+	VFSUB V15.S4, V11.S4, V5.S4
 
 	ADD  R7, R4, R8
-	VLD1 (R8), [V24.S4] // w1r
+	VLD1 (R8), [V24.S4]
 	ADD  R6, R8
-	VLD1 (R8), [V25.S4] // w1i
+	VLD1 (R8), [V25.S4]
 	ADD  R6, R8
-	VLD1 (R8), [V26.S4] // w2r
+	VLD1 (R8), [V26.S4]
 	ADD  R6, R8
-	VLD1 (R8), [V27.S4] // w2i
+	VLD1 (R8), [V27.S4]
 	ADD  R6, R8
-	VLD1 (R8), [V28.S4] // w3r
+	VLD1 (R8), [V28.S4]
 	ADD  R6, R8
-	VLD1 (R8), [V29.S4] // w3i
+	VLD1 (R8), [V29.S4]
 
 	VFMUL V24.S4, V0.S4, V6.S4
 	VFMUL V25.S4, V1.S4, V7.S4
-	VFSUB V7.S4, V6.S4, V17.S4 // y1r
+	VFSUB V7.S4, V6.S4, V17.S4
 	VFMUL V25.S4, V0.S4, V6.S4
 	VFMUL V24.S4, V1.S4, V7.S4
-	VFADD V7.S4, V6.S4, V21.S4 // y1i
+	VFADD V7.S4, V6.S4, V21.S4
 
 	VFMUL V26.S4, V2.S4, V6.S4
 	VFMUL V27.S4, V3.S4, V7.S4
-	VFSUB V7.S4, V6.S4, V18.S4 // y2r
+	VFSUB V7.S4, V6.S4, V18.S4
 	VFMUL V27.S4, V2.S4, V6.S4
 	VFMUL V26.S4, V3.S4, V7.S4
-	VFADD V7.S4, V6.S4, V22.S4 // y2i
+	VFADD V7.S4, V6.S4, V22.S4
 
 	VFMUL V28.S4, V4.S4, V6.S4
 	VFMUL V29.S4, V5.S4, V7.S4
-	VFSUB V7.S4, V6.S4, V19.S4 // y3r
+	VFSUB V7.S4, V6.S4, V19.S4
 	VFMUL V29.S4, V4.S4, V6.S4
 	VFMUL V28.S4, V5.S4, V7.S4
-	VFADD V7.S4, V6.S4, V23.S4 // y3i
+	VFADD V7.S4, V6.S4, V23.S4
 
 	ADD  R7<<2, R2, R8
 	ADD  R7<<2, R3, R9
@@ -102,10 +102,10 @@ TEXT ·fft4NEON(SB), NOSPLIT, $0-56
 	MOVD w+32(FP), R4
 	MOVD s+40(FP), R5
 	MOVD m+48(FP), R6
-	LSL  $2, R5, R5  // S = 4s bytes
-	MUL  R6, R5, R10 // SM = 4sm bytes
-	LSL  $2, R6, R6  // M = 4m bytes
-	MOVD $0, R7      // 4p bytes
+	LSL  $2, R5, R5
+	MUL  R6, R5, R10
+	LSL  $2, R6, R6
+	MOVD $0, R7
 
 ploop:
 	ADD   R7, R4, R8
@@ -121,7 +121,7 @@ ploop:
 	ADD   R6, R8
 	VLD1R (R8), [V29.S4]
 
-	MUL  R7, R5, R11 // 16sp bytes: output block
+	MUL  R7, R5, R11
 	ADD  R11, R2, R12
 	ADD  R11, R3, R13
 	MOVD R0, R14
@@ -251,14 +251,14 @@ TEXT ·dct4PreNEON(SB), NOSPLIT, $0-48
 	MOVD ti+32(FP), R4
 	MOVD m+40(FP), R5
 	ADD  R5<<2, R2, R6
-	SUB  $32, R6       // in + m - 8
-	LSR  $1, R5        // h
+	SUB  $32, R6
+	LSR  $1, R5
 
 pre:
-	VLD2   (R2), [V0.S4, V1.S4] // V0 = a
-	VLD2   (R6), [V2.S4, V3.S4] // V3 = odds ascending
+	VLD2   (R2), [V0.S4, V1.S4]
+	VLD2   (R6), [V2.S4, V3.S4]
 	VREV64 V3.S4, V3.S4
-	VEXT   $8, V3.B16, V3.B16, V3.B16 // x
+	VEXT   $8, V3.B16, V3.B16, V3.B16
 	VLD1.P 16(R3), [V4.S4]
 	VLD1.P 16(R4), [V5.S4]
 
@@ -286,12 +286,11 @@ TEXT ·dct4PostNEON(SB), NOSPLIT, $0-48
 	MOVD ti+32(FP), R4
 	MOVD m+40(FP), R5
 	ADD  R5<<2, R0, R6
-	SUB  $32, R6   // block B = u + m - 8
-	LSR  $1, R5    // h
+	SUB  $32, R6
+	LSR  $1, R5
 	LSL  $2, R5, R7
-	SUB  $16, R7   // mirror byte offset (h - 4)
-	LSR  $2, R5    // h/4 iterations... halved below
-	LSR  $1, R5    // h/2 / 4 chunk pairs
+	SUB  $16, R7
+	LSR  $3, R5
 	MOVD $0, R8
 
 post:
@@ -305,10 +304,10 @@ post:
 	VLD1 (R12), [V3.S4]
 	VFMUL V2.S4, V0.S4, V4.S4
 	VFMUL V3.S4, V1.S4, V5.S4
-	VFSUB V5.S4, V4.S4, V4.S4 // E_A
+	VFSUB V5.S4, V4.S4, V4.S4
 	VFMUL V3.S4, V0.S4, V5.S4
 	VFMUL V2.S4, V1.S4, V6.S4
-	VFADD V6.S4, V5.S4, V5.S4 // O_A
+	VFADD V6.S4, V5.S4, V5.S4
 
 	ADD  R7, R1, R9
 	ADD  R7, R2, R10
@@ -320,15 +319,15 @@ post:
 	VLD1 (R12), [V3.S4]
 	VFMUL V2.S4, V0.S4, V6.S4
 	VFMUL V3.S4, V1.S4, V7.S4
-	VFSUB V7.S4, V6.S4, V6.S4 // E_B
+	VFSUB V7.S4, V6.S4, V6.S4
 	VFMUL V3.S4, V0.S4, V7.S4
 	VFMUL V2.S4, V1.S4, V16.S4
-	VFADD V16.S4, V7.S4, V7.S4 // O_B
+	VFADD V16.S4, V7.S4, V7.S4
 
 	VREV64 V7.S4, V7.S4
-	VEXT   $8, V7.B16, V7.B16, V17.B16 // rev O_B
+	VEXT   $8, V7.B16, V7.B16, V17.B16
 	VREV64 V5.S4, V5.S4
-	VEXT   $8, V5.B16, V5.B16, V19.B16 // rev O_A
+	VEXT   $8, V5.B16, V5.B16, V19.B16
 	VMOV   V4.B16, V16.B16
 	VMOV   V6.B16, V18.B16
 

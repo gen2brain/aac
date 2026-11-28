@@ -33,7 +33,7 @@ no:
 	MOVB $0, ret+0(FP)
 	RET
 
-// BFLY4 computes the radix-4 butterfly of a=X0/X4, b=X1/X5, c=X2/X6,
+// BFLY4SSE computes the radix-4 butterfly of a=X0/X4, b=X1/X5, c=X2/X6,
 // d=X3/X7 (re/im) into y0..y3 before twiddles: X8/X9 = t0+t2,
 // X10/X11 = t1+t3, X12/X13 = t0-t2, X14/X15 = t1-t3.
 #define BFLY4SSE \
@@ -64,7 +64,7 @@ no:
 	MOVAPS X4, X15 \
 	SUBPS  X1, X15
 
-// CMULSSE multiplies (re, im) by (wr, wi) in place, using X0..X3 as scratch:
+// CMULSSE multiplies (re, im) by (wr, wi) in place, using X0 and X1 as scratch:
 // re' = re*wr - im*wi, im' = re*wi + im*wr.
 #define CMULSSE(re, im, wr, wi) \
 	MOVAPS re, X0 \
@@ -131,7 +131,6 @@ first:
 	MOVAPS X4, X14
 	MOVAPS X5, X15
 
-	// re rows X8, X10, X12, X14 -> columns
 	MOVAPS   X8, X0
 	UNPCKLPS X10, X0
 	MOVAPS   X8, X1
@@ -152,7 +151,6 @@ first:
 	MOVUPS   X5, 32(BX)
 	MOVUPS   X3, 48(BX)
 
-	// im rows X9, X11, X13, X15
 	MOVAPS   X9, X0
 	UNPCKLPS X11, X0
 	MOVAPS   X9, X1
@@ -187,12 +185,12 @@ TEXT ·fft4SSE(SB), NOSPLIT, $0-56
 	MOVQ w+32(FP), DX
 	MOVQ s+40(FP), R12
 	MOVQ m+48(FP), R10
-	SHLQ $2, R12          // S = 4s bytes
+	SHLQ $2, R12
 	MOVQ R12, R13
-	IMULQ R10, R13        // SM = 4sm bytes
-	SHLQ $2, R10          // M4 = 4m bytes
-	LEAQ (R13)(R13*2), R14 // 3SM
-	XORQ R15, R15         // p bytes (4p)
+	IMULQ R10, R13
+	SHLQ $2, R10
+	LEAQ (R13)(R13*2), R14
+	XORQ R15, R15
 
 ploops:
 	LEAQ   (DX)(R15*1), BX
@@ -229,17 +227,17 @@ qloops:
 	MOVUPS (CX)(R14*1), X7
 
 	MOVAPS X0, X14
-	ADDPS  X2, X14 // t0r
-	SUBPS  X2, X0  // t1r
+	ADDPS  X2, X14
+	SUBPS  X2, X0
 	MOVAPS X4, X15
-	ADDPS  X6, X15 // t0i
-	SUBPS  X6, X4  // t1i
+	ADDPS  X6, X15
+	SUBPS  X6, X4
 	MOVAPS X1, X2
-	ADDPS  X3, X2  // t2r
+	ADDPS  X3, X2
 	MOVAPS X5, X6
-	ADDPS  X7, X6  // t2i
-	SUBPS  X5, X7  // t3r = i3 - i1
-	SUBPS  X3, X1  // t3i = r1 - r3
+	ADDPS  X7, X6
+	SUBPS  X5, X7
+	SUBPS  X3, X1
 
 	MOVQ   R8, BX
 	ADDQ   AX, BX
@@ -255,15 +253,15 @@ qloops:
 	ADDPS  X6, X3
 	MOVUPS X3, (CX)
 
-	SUBPS  X2, X14 // t0r - t2r
-	SUBPS  X6, X15 // t0i - t2i
+	SUBPS  X2, X14
+	SUBPS  X6, X15
 
 	MOVAPS X0, X2
-	ADDPS  X7, X2  // y1r
+	ADDPS  X7, X2
 	MOVAPS X4, X6
-	ADDPS  X1, X6  // y1i
-	SUBPS  X7, X0  // y3r
-	SUBPS  X1, X4  // y3i
+	ADDPS  X1, X6
+	SUBPS  X7, X0
+	SUBPS  X1, X4
 
 	MOVAPS X2, X3
 	MULPS  X8, X3
@@ -359,14 +357,14 @@ qloopa:
 	VMOVUPS (CX)(R13*2), Y6
 	VMOVUPS (CX)(R14*1), Y7
 
-	VADDPS Y2, Y0, Y14 // t0r
-	VSUBPS Y2, Y0, Y0  // t1r
-	VADDPS Y6, Y4, Y15 // t0i
-	VSUBPS Y6, Y4, Y4  // t1i
-	VADDPS Y3, Y1, Y2  // t2r
-	VADDPS Y7, Y5, Y6  // t2i
-	VSUBPS Y5, Y7, Y7  // t3r
-	VSUBPS Y3, Y1, Y1  // t3i
+	VADDPS Y2, Y0, Y14
+	VSUBPS Y2, Y0, Y0
+	VADDPS Y6, Y4, Y15
+	VSUBPS Y6, Y4, Y4
+	VADDPS Y3, Y1, Y2
+	VADDPS Y7, Y5, Y6
+	VSUBPS Y5, Y7, Y7
+	VSUBPS Y3, Y1, Y1
 
 	MOVQ R8, BX
 	ADDQ AX, BX
@@ -383,10 +381,10 @@ qloopa:
 	VSUBPS Y2, Y14, Y14
 	VSUBPS Y6, Y15, Y15
 
-	VADDPS Y7, Y0, Y2 // y1r
-	VADDPS Y1, Y4, Y6 // y1i
-	VSUBPS Y7, Y0, Y0 // y3r
-	VSUBPS Y1, Y4, Y4 // y3i
+	VADDPS Y7, Y0, Y2
+	VADDPS Y1, Y4, Y6
+	VSUBPS Y7, Y0, Y0
+	VSUBPS Y1, Y4, Y4
 
 	VMULPS  Y8, Y2, Y3
 	VMULPS  Y9, Y6, Y5
@@ -487,31 +485,31 @@ TEXT ·dct4PreAVX2(SB), NOSPLIT, $0-48
 	MOVQ    ti+32(FP), R11
 	MOVQ    m+40(FP), CX
 	VMOVDQU reverse8<>(SB), Y15
-	LEAQ    -64(SI)(CX*4), DI // in + m - 16
+	LEAQ    -64(SI)(CX*4), DI
 	SHRQ    $1, CX
-	SHLQ    $2, CX            // h * 4 bytes
+	SHLQ    $2, CX
 	XORQ    AX, AX
 
 pre:
 	VMOVUPS (SI), Y0
 	VMOVUPS 32(SI), Y1
 	VSHUFPS $0x88, Y1, Y0, Y2
-	VPERMPD $0xd8, Y2, Y2 // a
+	VPERMPD $0xd8, Y2, Y2
 	VMOVUPS (DI), Y0
 	VMOVUPS 32(DI), Y1
 	VSHUFPS $0xdd, Y1, Y0, Y3
 	VPERMPD $0xd8, Y3, Y3
-	VPERMPS Y3, Y15, Y3 // x
+	VPERMPS Y3, Y15, Y3
 
-	VMOVUPS (R10)(AX*1), Y4 // c
-	VMOVUPS (R11)(AX*1), Y5 // s
+	VMOVUPS (R10)(AX*1), Y4
+	VMOVUPS (R11)(AX*1), Y5
 
 	VMULPS  Y4, Y2, Y6
 	VMULPS  Y5, Y3, Y7
-	VADDPS  Y7, Y6, Y6 // a*c + x*s
+	VADDPS  Y7, Y6, Y6
 	VMULPS  Y5, Y2, Y8
 	VMULPS  Y4, Y3, Y9
-	VSUBPS  Y9, Y8, Y8 // a*s - x*c
+	VSUBPS  Y9, Y8, Y8
 	VMOVUPS Y6, (R8)(AX*1)
 	VMOVUPS Y8, (R9)(AX*1)
 
@@ -533,12 +531,12 @@ TEXT ·dct4PostAVX2(SB), NOSPLIT, $0-48
 	MOVQ    ti+32(FP), R11
 	MOVQ    m+40(FP), CX
 	VMOVDQU reverse8<>(SB), Y15
-	LEAQ    -64(DI)(CX*4), SI // u + m - 16 (block B)
+	LEAQ    -64(DI)(CX*4), SI
 	SHRQ    $1, CX
-	SHLQ    $2, CX            // h bytes
-	LEAQ    -32(CX), DX       // mirror chunk byte offset (h - 8)
+	SHLQ    $2, CX
+	LEAQ    -32(CX), DX
 	MOVQ    CX, BX
-	SHRQ    $1, BX            // h/2 bytes
+	SHRQ    $1, BX
 	XORQ    AX, AX
 
 post:
@@ -548,10 +546,10 @@ post:
 	VMOVUPS (R11)(AX*1), Y3
 	VMULPS  Y2, Y0, Y4
 	VMULPS  Y3, Y1, Y5
-	VSUBPS  Y5, Y4, Y4 // E_A
+	VSUBPS  Y5, Y4, Y4
 	VMULPS  Y3, Y0, Y5
 	VMULPS  Y2, Y1, Y6
-	VADDPS  Y6, Y5, Y5 // O_A
+	VADDPS  Y6, Y5, Y5
 
 	VMOVUPS (R8)(DX*1), Y0
 	VMOVUPS (R9)(DX*1), Y1
@@ -559,13 +557,13 @@ post:
 	VMOVUPS (R11)(DX*1), Y3
 	VMULPS  Y2, Y0, Y6
 	VMULPS  Y3, Y1, Y7
-	VSUBPS  Y7, Y6, Y6 // E_B
+	VSUBPS  Y7, Y6, Y6
 	VMULPS  Y3, Y0, Y7
 	VMULPS  Y2, Y1, Y8
-	VADDPS  Y8, Y7, Y7 // O_B
+	VADDPS  Y8, Y7, Y7
 
-	VPERMPS Y7, Y15, Y7 // reverse O_B
-	VPERMPS Y5, Y15, Y5 // reverse O_A
+	VPERMPS Y7, Y15, Y7
+	VPERMPS Y5, Y15, Y5
 
 	VUNPCKLPS  Y7, Y4, Y8
 	VUNPCKHPS  Y7, Y4, Y9

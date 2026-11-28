@@ -30,8 +30,8 @@ TEXT ·fft4FirstRVV(SB), NOSPLIT, $0-48
 	MOV  yi+24(FP), X13
 	MOV  w+32(FP), X14
 	MOV  m+40(FP), X15
-	SLLI $2, X15, X5 // M = 4m bytes
-	MOV  X15, X28    // remaining
+	SLLI $2, X15, X5
+	MOV  X15, X28
 
 first:
 	VSETVLI X28, E32, M1, TA, MA, X29
@@ -56,17 +56,17 @@ first:
 	BUTTERFLY4
 
 	MOV    X14, X6
-	VLE32V (X6), V0 // w1r
+	VLE32V (X6), V0
 	ADD    X5, X6
-	VLE32V (X6), V1 // w1i
+	VLE32V (X6), V1
 	ADD    X5, X6
-	VLE32V (X6), V2 // w2r
+	VLE32V (X6), V2
 	ADD    X5, X6
-	VLE32V (X6), V3 // w2i
+	VLE32V (X6), V3
 	ADD    X5, X6
-	VLE32V (X6), V4 // w3r
+	VLE32V (X6), V4
 	ADD    X5, X6
-	VLE32V (X6), V5 // w3i
+	VLE32V (X6), V5
 
 	VFMULVV V0, V8, V24
 	VFMULVV V1, V12, V25
@@ -112,10 +112,10 @@ TEXT ·fft4RVV(SB), NOSPLIT, $0-56
 	MOV  w+32(FP), X14
 	MOV  s+40(FP), X15
 	MOV  m+48(FP), X16
-	SLLI $2, X15, X17 // S = 4s bytes
-	MUL  X16, X17, X5 // SM = 4sm bytes
-	SLLI $2, X16, X18 // M = 4m bytes
-	MOV  X16, X19     // p remaining
+	SLLI $2, X15, X17
+	MUL  X16, X17, X5
+	SLLI $2, X16, X18
+	MOV  X16, X19
 
 ploop:
 	MOV  X14, X6
@@ -131,9 +131,9 @@ ploop:
 	ADD  X18, X6
 	MOVF (X6), F5
 
-	MOV X10, X20 // x row
+	MOV X10, X20
 	MOV X11, X21
-	MOV X12, X22 // y block
+	MOV X12, X22
 	MOV X13, X23
 	MOV X15, X28
 
@@ -261,14 +261,14 @@ TEXT ·dct4PreRVV(SB), NOSPLIT, $0-48
 	MOV  m+40(FP), X15
 	SLLI $2, X15, X6
 	ADD  X12, X6
-	ADDI $-4, X6      // &in[m-1]
+	ADDI $-4, X6
 	MOV  $-8, X7
-	SRLI $1, X15      // h
+	SRLI $1, X15
 
 pre:
 	VSETVLI    X15, E32, M1, TA, MA, X16
-	VLSEG2E32V (X12), V0       // V0 = a
-	VLSE32V    (X6), X7, V2    // x
+	VLSEG2E32V (X12), V0
+	VLSE32V    (X6), X7, V2
 	VLE32V     (X13), V4
 	VLE32V     (X14), V5
 	VFMULVV    V4, V0, V8
@@ -301,10 +301,10 @@ TEXT ·dct4PostRVV(SB), NOSPLIT, $0-48
 	MOV  m+40(FP), X15
 	SLLI $2, X15, X6
 	ADD  X10, X6
-	ADDI $-4, X6      // &u[m-1]
+	ADDI $-4, X6
 	MOV  $8, X7
 	MOV  $-8, X8
-	SRLI $1, X15      // h
+	SRLI $1, X15
 
 post:
 	VSETVLI X15, E32, M1, TA, MA, X16
