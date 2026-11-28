@@ -916,3 +916,22 @@ func TestSBRSmoothKernels(t *testing.T) {
 		}
 	}
 }
+
+func TestExp2Tables(t *testing.T) {
+	for x := -600; x <= 600; x++ {
+		if got, want := exp2Quarter(x), float32(math.Exp2(float64(x)/4)); got != want {
+			t.Fatalf("exp2Quarter(%d) = %v, want %v", x, got, want)
+		}
+		if got, want := exp2Half64(x), math.Exp2(float64(x)/2); got != want {
+			t.Fatalf("exp2Half64(%d) = %v, want %v", x, got, want)
+		}
+	}
+	for _, a := range []float64{1, 2} {
+		step := int(2 / a)
+		for e := -100; e <= 100; e++ {
+			if exp2Half64(step*e+2) != math.Exp2(float64(e)/a+1) || exp2Half64(24-step*e) != math.Exp2((12*a-float64(e))/a) {
+				t.Fatalf("coupled exponent mismatch at a=%v e=%d", a, e)
+			}
+		}
+	}
+}

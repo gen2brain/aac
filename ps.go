@@ -773,6 +773,27 @@ func scale(c complex64, a float32) complex64 {
 	return complex(real(c)*a, imag(c)*a)
 }
 
+var psMixTab = func() (t [2][2][31][8][4]float32) {
+	for rb := range 2 {
+		for fine, vals := range [][]float64{psIIDCoarse[:], psIIDFine[:]} {
+			for i, db := range vals {
+				for j, rho := range psICCRho {
+					cc := math.Pow(10, db/20)
+					h := psMixRa(cc, rho)
+					if rb == 1 {
+						h = psMixRb(cc, rho)
+					}
+					for k := range 4 {
+						t[rb][fine][i][j][k] = float32(h[k])
+					}
+				}
+			}
+		}
+	}
+
+	return t
+}()
+
 func psMixRa(c, rho float64) [4]float64 {
 	den := math.Sqrt(1 + c*c)
 	c1 := math.Sqrt2 / den
@@ -815,24 +836,18 @@ func (p *psState) envelope(e int, out *[psMaxPar][4]complex64) {
 		psMap(f.icc[e][:n], nb, icc[:nb])
 	}
 
+	rb, fine, off := 0, 0, 7
+	if c.iccMode >= 3 {
+		rb = 1
+	}
+	if c.iidMode >= 3 {
+		fine, off = 1, 15
+	}
+	tab := &psMixTab[rb][fine]
 	for b := range nb {
-		var db float64
-		if c.iidMode >= 3 {
-			db = psIIDFine[iid[b]+15]
-		} else {
-			db = psIIDCoarse[iid[b]+7]
-		}
-		cc := math.Pow(10, db/20)
-		rho := psICCRho[icc[b]]
-
-		var h [4]float64
-		if c.iccMode >= 3 {
-			h = psMixRb(cc, rho)
-		} else {
-			h = psMixRa(cc, rho)
-		}
+		h := &tab[iid[b]+off][icc[b]]
 		for i := range 4 {
-			out[b][i] = complex(float32(h[i]), 0)
+			out[b][i] = complex(h[i], 0)
 		}
 	}
 

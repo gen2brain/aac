@@ -498,34 +498,36 @@ func (s *sbrState) decodeEnvelopes() {
 	}
 }
 
-var exp2HalfTab = func() (t [1024]float32) {
+var exp2HalfTab = func() (t [1024]float64) {
 	for i := range t {
-		t[i] = float32(math.Exp2(float64(i-512) / 2))
+		t[i] = math.Exp2(float64(i-512) / 2)
 	}
 
 	return t
 }()
 
-func exp2Half(x int) float32 {
+func exp2Half64(x int) float64 {
 	if uint(x+512) < uint(len(exp2HalfTab)) {
 		return exp2HalfTab[x+512]
 	}
 
-	return float32(math.Exp2(float64(x) / 2))
+	return math.Exp2(float64(x) / 2)
 }
+
+func exp2Half(x int) float32 { return float32(exp2Half64(x)) }
 
 func (s *sbrState) dequantCoupled() {
 	l0, l1 := s.ch[0], s.ch[1]
 	g := &s.frames[0].grid
-	a, pan := 1.0, 12.0
+	step := 2
 	if !g.ampRes {
-		a, pan = 2, 24
+		step = 1
 	}
 
 	for l := range g.numEnv {
 		for k := range sbrMaxBands {
-			avg := 64 * math.Exp2(float64(l0.eAbs[l][k])/a+1)
-			ratio := math.Exp2((pan - float64(l1.eAbs[l][k])) / a)
+			avg := 64 * exp2Half64(step*l0.eAbs[l][k]+2)
+			ratio := exp2Half64(24 - step*l1.eAbs[l][k])
 			l0.eOrig[l][k] = float32(avg / (1 + ratio))
 			l1.eOrig[l][k] = float32(avg / (1 + 1/ratio))
 		}
@@ -533,8 +535,8 @@ func (s *sbrState) dequantCoupled() {
 
 	for l := range g.numNoise {
 		for k := range s.tables.nQ {
-			avg := math.Exp2(6 - float64(l0.qAbs[l][k]) + 1)
-			ratio := math.Exp2(12 - float64(l1.qAbs[l][k]))
+			avg := exp2Half64(2 * (7 - l0.qAbs[l][k]))
+			ratio := exp2Half64(2 * (12 - l1.qAbs[l][k]))
 			l0.qOrig[l][k] = float32(avg / (1 + ratio))
 			l1.qOrig[l][k] = float32(avg / (1 + 1/ratio))
 		}

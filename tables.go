@@ -76,6 +76,22 @@ func truncateSWB(t []uint16, end uint16) []uint16 {
 	return append(o, end)
 }
 
+var exp2QuarterTab = func() (t [1024]float32) {
+	for i := range t {
+		t[i] = float32(math.Exp2(float64(i-512) / 4))
+	}
+
+	return t
+}()
+
+func exp2Quarter(x int) float32 {
+	if uint(x+512) < uint(len(exp2QuarterTab)) {
+		return exp2QuarterTab[x+512]
+	}
+
+	return float32(math.Exp2(float64(x) / 4))
+}
+
 func initTables() {
 	tablesOnce.Do(func() {
 		for i := range iqOff {

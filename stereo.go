@@ -45,11 +45,11 @@ func (d *Decoder) noise(s *ics, spec []float32, left *ics, lspec []float32) {
 				continue
 			}
 
-			gain := float32(math.Exp2(float64(s.sf[g][b]) / 4))
+			gain := exp2Quarter(int(s.sf[g][b]))
 			lo, hi := int(info.swb[b]), int(info.swb[b+1])
 
 			if left != nil && d.msUsed[g][b] && left.cb[g][b] == noiseHCB {
-				ratio := float32(math.Exp2(float64(s.sf[g][b]-left.sf[g][b]) / 4))
+				ratio := exp2Quarter(int(s.sf[g][b] - left.sf[g][b]))
 				for w := range info.groupLen[g] {
 					off := (win + w) * info.winLen
 					for i := off + lo; i < off+hi; i++ {
@@ -117,7 +117,7 @@ func (d *Decoder) intensity(r *ics, msPresent int, ls, rs []float32) {
 				continue
 			}
 
-			scale := float32(math.Exp2(-float64(r.sf[g][b]) / 4))
+			scale := exp2Quarter(-int(r.sf[g][b]))
 			if cb == intensityHCB2 {
 				scale = -scale
 			}
