@@ -143,7 +143,7 @@ func toS16(v float32) int16 {
 var clipChannels = map[string]int{
 	"fdk_24000": 2, "fdk_32000": 2, "fdk_48000_51": 6, "fdk_48000_71": 8, "fdk_64000": 2, "fdk_96000": 2,
 	"is_44100": 2, "lc_44100": 2, "mono_7350": 1, "mono_8000": 1, "pns_11025": 2, "quad_48000": 4,
-	"he_44100": 2, "he_mono_32000": 2, "hev2_44100": 2,
+	"he_44100": 2, "he_mono_32000": 2, "he_smooth_44100": 2, "hev2_44100": 2,
 }
 
 func TestDecodeReference(t *testing.T) {
