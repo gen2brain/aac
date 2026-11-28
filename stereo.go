@@ -166,29 +166,33 @@ func (d *Decoder) applyTNS(info *icsInfo, tns *tnsData, spec []float32) {
 			x := spec[w*size : (w+1)*size]
 			lpc := flt.lpc[1 : flt.order+1]
 
-			var state [32]float32
 			if flt.direction {
-				for i := end - 1; i >= start; i-- {
-					v := x[i]
-					for j, a := range lpc {
-						v -= a * state[j]
-					}
-					copy(state[1:len(lpc)], state[:len(lpc)-1])
-					state[0] = v
-					x[i] = v
-				}
+				tnsRun(x[start:end], lpc, -1)
 			} else {
-				for i := start; i < end; i++ {
-					v := x[i]
-					for j, a := range lpc {
-						v -= a * state[j]
-					}
-					copy(state[1:len(lpc)], state[:len(lpc)-1])
-					state[0] = v
-					x[i] = v
-				}
+				tnsRun(x[start:end], lpc, 1)
 			}
 		}
+	}
+}
+
+func tnsRun(x, lpc []float32, step int) {
+	order := len(lpc)
+	var hist [64]float32
+	p := 0
+	i, end := 0, len(x)
+	if step < 0 {
+		i, end = len(x)-1, -1
+	}
+	for ; i != end; i += step {
+		v := x[i]
+		for j, a := range lpc {
+			v -= a * hist[p+j]
+		}
+		if p--; p < 0 {
+			p = order - 1
+		}
+		hist[p], hist[p+order] = v, v
+		x[i] = v
 	}
 }
 

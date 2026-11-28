@@ -137,15 +137,23 @@ func initHuff() {
 	})
 }
 
-func (b *bitReader) spec(t *specTable) uint64 {
-	v := b.peek(t.bits)
+func (b *bitReader) specSigns(t *specTable) (uint64, int32) {
+	if b.n < 32 {
+		b.refill()
+	}
+	v := uint32(b.cache >> (64 - t.bits))
 	e := t.table[v>>(t.bits-t.prim)]
 	if e&huffSub != 0 {
 		e = t.table[uint32(e>>8)+v&(1<<(t.bits-t.prim)-1)]
 	}
-	b.skip(uint(e & 0x1f))
+	l := uint(e & 0x1f)
+	b.cache <<= l
+	ns := uint(e>>8) & 7
+	signs := int32(b.cache >> (64 - ns))
+	b.cache <<= ns
+	b.n -= l + ns
 
-	return e
+	return e, signs
 }
 
 func (b *bitReader) huff(t *huffTable) (int, bool) {

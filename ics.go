@@ -350,11 +350,10 @@ func readSpectrum(br *bitReader, s *ics) error {
 				q := s.q[(win+w)*info.winLen:][:hi]
 				if dim == 4 {
 					for k := lo; k+4 <= hi; k += 4 {
-						e := br.spec(t)
+						e, signs := br.specSigns(t)
 						if e&0x1f == 0 {
 							return ErrInvalid
 						}
-						signs := int32(br.read(uint(e>>8) & 7))
 						packed, sh := uint32(e>>32), uint32(e>>16)
 						d := (*[4]int32)(q[k : k+4])
 						d[0] = specSign(packed, signs, sh)
@@ -367,11 +366,10 @@ func readSpectrum(br *bitReader, s *ics) error {
 				}
 
 				for k := lo; k+2 <= hi; k += 2 {
-					e := br.spec(t)
+					e, signs := br.specSigns(t)
 					if e&0x1f == 0 {
 						return ErrInvalid
 					}
-					signs := int32(br.read(uint(e>>8) & 7))
 					packed, sh := uint32(e>>32), uint32(e>>16)
 					d := (*[2]int32)(q[k : k+2])
 					d[0] = specSign(packed, signs, sh)
