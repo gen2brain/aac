@@ -866,3 +866,30 @@ func TestQMFTwiddleKernels(t *testing.T) {
 		exact("syn post", v[:], wv[:])
 	}
 }
+
+func TestSBRCovKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(25, 26))
+	var xl [sbrCols][32]complex64
+	for i := range xl {
+		for k := range xl[i] {
+			xl[i][k] = complex(float32(rng.Float64()*2-1), float32(rng.Float64()*2-1))
+		}
+	}
+
+	for _, lf := range []int{30, 32} {
+		for lo := range 32 {
+			for hi := lo + 1; hi <= 32; hi++ {
+				var got, want [8][32]float64
+				sbrCov(&got, &xl, lo, hi, lf)
+				sbrCovGo(&want, &xl, lo, hi, lf)
+				for c := range want {
+					for k := range want[c] {
+						if d := math.Abs(got[c][k] - want[c][k]); runtime.GOARCH == "amd64" && d != 0 || d > 1e-9*math.Max(1, math.Abs(want[c][k])) {
+							t.Fatalf("lf=%d lo=%d hi=%d cov[%d][%d]: %v, want %v", lf, lo, hi, c, k, got[c][k], want[c][k])
+						}
+					}
+				}
+			}
+		}
+	}
+}

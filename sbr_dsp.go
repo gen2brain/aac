@@ -69,6 +69,7 @@ type sbrState struct {
 	qRow  [sbrMaxBands]float32
 	a0    [sbrMaxBands]complex64
 	a1    [sbrMaxBands]complex64
+	cov   [8][32]float64
 
 	ps  *psState
 	xs  [sbrMaxSlots + psLookahead][64]complex64
@@ -666,7 +667,16 @@ func (s *sbrState) hfGenerate(ch *sbrChannel, f *sbrFrame) {
 	ch.prevInvf, ch.prevBw = f.invf, bw
 
 	var alpha [32][2]complex64
-	var have [32]bool
+	pLo, pHi := 32, 0
+	for pi, pn := range t.pNum {
+		pLo, pHi = min(pLo, t.pStart[pi]), max(pHi, t.pStart[pi]+pn)
+	}
+	if pLo < pHi {
+		sbrCov(&s.cov, &ch.xLow, pLo, pHi, lf)
+		for p := pLo; p < pHi; p++ {
+			alpha[p] = predict(&s.cov, p)
+		}
+	}
 
 	g := &f.grid
 	lo, hi := 2*g.tE[0], 2*g.tE[g.numEnv]
@@ -679,10 +689,6 @@ func (s *sbrState) hfGenerate(ch *sbrChannel, f *sbrFrame) {
 	for pi, pn := range t.pNum {
 		for x := range pn {
 			p := t.pStart[pi] + x
-			if !have[p] {
-				alpha[p] = predict(&ch.xLow, p, lf)
-				have[p] = true
-			}
 
 			b := bw[t.bandQ[k-t.kx]]
 			a0s[k] = alpha[p][0] * complex(b, 0)
@@ -728,24 +734,33 @@ var sbrNoise2 = func() (n [1024]complex64) {
 	return n
 }()
 
-func predict(xl *[sbrCols][32]complex64, k, lf int) [2]complex64 {
-	var r01, i01, r02, i02, r11, r12, i12, r22 float64
-	x1r, x1i := float64(real(xl[sbrHFAdj-1][k])), float64(imag(xl[sbrHFAdj-1][k]))
-	x2r, x2i := float64(real(xl[sbrHFAdj-2][k])), float64(imag(xl[sbrHFAdj-2][k]))
-	for n := range lf + 6 {
-		c := xl[n+sbrHFAdj][k]
-		x0r, x0i := float64(real(c)), float64(imag(c))
-		r01 += x0r*x1r + x0i*x1i
-		i01 += x0i*x1r - x0r*x1i
-		r02 += x0r*x2r + x0i*x2i
-		i02 += x0i*x2r - x0r*x2i
-		r11 += x1r*x1r + x1i*x1i
-		r12 += x1r*x2r + x1i*x2i
-		i12 += x1i*x2r - x1r*x2i
-		r22 += x2r*x2r + x2i*x2i
-		x2r, x2i = x1r, x1i
-		x1r, x1i = x0r, x0i
+func sbrCovGo(cov *[8][32]float64, xl *[sbrCols][32]complex64, lo, hi, lf int) {
+	for k := lo; k < hi; k++ {
+		var r01, i01, r02, i02, r11, r12, i12, r22 float64
+		x1r, x1i := float64(real(xl[sbrHFAdj-1][k])), float64(imag(xl[sbrHFAdj-1][k]))
+		x2r, x2i := float64(real(xl[sbrHFAdj-2][k])), float64(imag(xl[sbrHFAdj-2][k]))
+		for n := range lf + 6 {
+			c := xl[n+sbrHFAdj][k]
+			x0r, x0i := float64(real(c)), float64(imag(c))
+			r01 += x0r*x1r + x0i*x1i
+			i01 += x0i*x1r - x0r*x1i
+			r02 += x0r*x2r + x0i*x2i
+			i02 += x0i*x2r - x0r*x2i
+			r11 += x1r*x1r + x1i*x1i
+			r12 += x1r*x2r + x1i*x2i
+			i12 += x1i*x2r - x1r*x2i
+			r22 += x2r*x2r + x2i*x2i
+			x2r, x2i = x1r, x1i
+			x1r, x1i = x0r, x0i
+		}
+		cov[0][k], cov[1][k], cov[2][k], cov[3][k] = r01, i01, r02, i02
+		cov[4][k], cov[5][k], cov[6][k], cov[7][k] = r11, r12, i12, r22
 	}
+}
+
+func predict(cov *[8][32]float64, k int) [2]complex64 {
+	r01, i01, r02, i02 := cov[0][k], cov[1][k], cov[2][k], cov[3][k]
+	r11, r12, i12, r22 := cov[4][k], cov[5][k], cov[6][k], cov[7][k]
 
 	var a0r, a0i, a1r, a1i float64
 	if d := r22*r11 - (r12*r12+i12*i12)/(1+1e-6); d != 0 {

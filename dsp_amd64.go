@@ -52,6 +52,9 @@ func qmfSynPreAVX2(re, im *float32, x *complex64)
 func qmfSynPostAVX2(v, c, s *float32)
 
 //go:noescape
+func sbrCovAVX2(cov *float64, x *complex64, n, lf int)
+
+//go:noescape
 func dct4PreAVX2(re, im, in, tr, ti *float32, m int)
 
 //go:noescape
@@ -106,6 +109,16 @@ func dspInit() {
 		}
 		if n < len(dst) {
 			sbrHFRowGo(dst[n:], x0[n:], x1[n:], x2[n:], a0[n:], a1[n:])
+		}
+	}
+
+	sbrCov = func(cov *[8][32]float64, xl *[sbrCols][32]complex64, lo, hi, lf int) {
+		n := (hi - lo) &^ 3
+		if n > 0 {
+			sbrCovAVX2(&cov[0][lo], &xl[0][lo], n, lf)
+		}
+		if lo+n < hi {
+			sbrCovGo(cov, xl, lo+n, hi, lf)
 		}
 	}
 

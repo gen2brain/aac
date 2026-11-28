@@ -15,6 +15,7 @@ var (
 
 	sbrHFRow     = sbrHFRowGo
 	sbrGainRow   = sbrGainRowGo
+	sbrCov       = sbrCovGo
 	psAllpassRow = psAllpassRowGo
 	psHybridFIR  = psHybridFIRGo
 	psMixRow     = psMixRowGo

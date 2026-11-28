@@ -50,6 +50,9 @@ func qmfSynPreNEON(re, im *float32, x *complex64)
 //go:noescape
 func qmfSynPostNEON(v, c, s *float32)
 
+//go:noescape
+func sbrCovNEON(cov *float64, x *complex64, n, lf int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		switch {
@@ -158,5 +161,15 @@ func dspInit() {
 
 	qmfSynPost = func(v *[128]float32, c, s *[64]float32) {
 		qmfSynPostNEON(&v[0], &c[0], &s[0])
+	}
+
+	sbrCov = func(cov *[8][32]float64, xl *[sbrCols][32]complex64, lo, hi, lf int) {
+		n := (hi - lo) &^ 1
+		if n > 0 {
+			sbrCovNEON(&cov[0][lo], &xl[0][lo], n, lf)
+		}
+		if lo+n < hi {
+			sbrCovGo(cov, xl, lo+n, hi, lf)
+		}
 	}
 }

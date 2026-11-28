@@ -50,6 +50,9 @@ func qmfSynPreRVV(re, im *float32, x *complex64)
 //go:noescape
 func qmfSynPostRVV(v, c, s *float32)
 
+//go:noescape
+func sbrCovRVV(cov *float64, x *complex64, n, lf int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		if s == 1 {
@@ -127,5 +130,11 @@ func dspInit() {
 
 	qmfSynPost = func(v *[128]float32, c, s *[64]float32) {
 		qmfSynPostRVV(&v[0], &c[0], &s[0])
+	}
+
+	sbrCov = func(cov *[8][32]float64, xl *[sbrCols][32]complex64, lo, hi, lf int) {
+		if hi > lo {
+			sbrCovRVV(&cov[0][lo], &xl[0][lo], hi-lo, lf)
+		}
 	}
 }
