@@ -99,10 +99,14 @@ type psHybrid struct {
 	dest  [5][12]int
 }
 
-type psAllpassState struct {
-	in2 [2]complex64
-	w   [3][5]complex64
-	pos [3]int
+type psAllpass struct {
+	c   [4 * psAllpass34]complex64
+	a   [3 * psAllpass34]float32
+	in2 [2][psAllpass34]complex64
+	w0  [3][psAllpass34]complex64
+	w1  [4][psAllpass34]complex64
+	w2  [5][psAllpass34]complex64
+	pos [4]int
 }
 
 type psState struct {
@@ -119,12 +123,9 @@ type psState struct {
 
 	hyb psHybrid
 
-	allpass   [psAllpass34]psAllpassState
-	delay     [psMaxHyb][14]complex64
-	delayPos  [psMaxHyb]int
-	phiFract  [psAllpass34]complex64
-	qFract    [psAllpass34][3]complex64
-	gDecay    [psAllpass34]float32
+	ap        psAllpass
+	delay     [14][psMaxHyb]complex64
+	delayPos  int
 	peakDecay [psMaxPar]float32
 	smoothNrg [psMaxPar]float32
 	smoothPk  [psMaxPar]float32
@@ -134,7 +135,7 @@ type psState struct {
 	opdHist [2][psMaxPar]float64
 
 	s, d, l, r [sbrMaxSlots][psMaxHyb]complex64
-	ratio      [sbrMaxSlots][psMaxPar]float32
+	ratio      [psMaxHyb]float32
 	hSlot      [sbrMaxSlots][psMaxPar][4]complex64
 }
 
@@ -255,32 +256,27 @@ func (p *psState) configure(is34 bool) {
 			f = psFCenter20[k]
 		}
 
-		p.phiFract[k] = complex64(cis(-math.Pi * 0.39 * f))
-		for m := range 3 {
-			p.qFract[k][m] = complex64(cis(-math.Pi * psQFract[m] * f))
-		}
+		p.ap.c[k] = complex64(cis(-math.Pi * 0.39 * f))
 		g := 1.0
 		if k > cut {
 			g = max(1-0.05*float64(k-cut), 0)
 		}
-		p.gDecay[k] = float32(g)
+		for m := range 3 {
+			p.ap.c[(1+m)*psAllpass34+k] = complex64(cis(-math.Pi * psQFract[m] * f))
+			p.ap.a[m*psAllpass34+k] = float32(psAllpassA[m]) * float32(g)
+		}
 	}
 
-	p.allpass = [psAllpass34]psAllpassState{}
-	p.delay = [psMaxHyb][14]complex64{}
-	p.delayPos = [psMaxHyb]int{}
+	p.ap.in2 = [2][psAllpass34]complex64{}
+	p.ap.w0 = [3][psAllpass34]complex64{}
+	p.ap.w1 = [4][psAllpass34]complex64{}
+	p.ap.w2 = [5][psAllpass34]complex64{}
+	p.ap.pos = [4]int{}
+	p.delay = [14][psMaxHyb]complex64{}
+	p.delayPos = 0
 	p.peakDecay = [psMaxPar]float32{}
 	p.smoothNrg = [psMaxPar]float32{}
 	p.smoothPk = [psMaxPar]float32{}
-}
-
-func (p *psState) delayLen(k int) int {
-	_, _, _, short := p.consts()
-	if k < short {
-		return 14
-	}
-
-	return 1
 }
 
 func (b *bitReader) psHuff(t, lav int) (int, bool) {
@@ -595,12 +591,23 @@ func (p *psState) process(x *[sbrMaxSlots + psLookahead][64]complex64, lf int, p
 		}
 		kmax = min(top+off, nb)
 	}
-	for k := kmax; k < nAll; k++ {
-		p.allpass[k] = psAllpassState{}
+	if kmax < nAll {
+		ap := &p.ap
+		for i := range ap.in2 {
+			clear(ap.in2[i][kmax:nAll])
+		}
+		for i := range ap.w0 {
+			clear(ap.w0[i][kmax:nAll])
+		}
+		for i := range ap.w1 {
+			clear(ap.w1[i][kmax:nAll])
+		}
+		for i := range ap.w2 {
+			clear(ap.w2[i][kmax:nAll])
+		}
 	}
-	for k := max(kmax, nAll); k < nb; k++ {
-		p.delay[k] = [14]complex64{}
-		p.delayPos[k] = 0
+	for i := range p.delay {
+		clear(p.delay[i][max(kmax, nAll):nb])
 	}
 
 	f := &p.frame
@@ -669,11 +676,12 @@ func (p *psState) hybridAnalysis(x *[sbrMaxSlots + psLookahead][64]complex64, lf
 }
 
 func (p *psState) decorrelate(lf int) {
-	nb, _, nAll, _ := p.consts()
+	nb, _, nAll, short := p.consts()
 	bk := p.bk()[:nb]
 	np := p.nrPar()
+	ap := &p.ap
+	rk := p.ratio[:nb]
 
-	ratio := &p.ratio
 	for n := range lf {
 		row := p.s[n][:nb]
 
@@ -682,7 +690,7 @@ func (p *psState) decorrelate(lf int) {
 			pw[bk[k]] += real(v)*real(v) + imag(v)*imag(v)
 		}
 
-		r := &ratio[n]
+		var r [psMaxPar]float32
 		for i := range np {
 			pk := max(0.76592833836465*p.peakDecay[i], pw[i])
 			p.peakDecay[i] = pk
@@ -693,71 +701,63 @@ func (p *psState) decorrelate(lf int) {
 				r[i] = p.smoothNrg[i] / (1.5 * p.smoothPk[i])
 			}
 		}
-	}
-
-	for k := range nAll {
-		st := &p.allpass[k]
-		g := p.gDecay[k]
-		phi := p.phiFract[k]
-		q0, q1, q2 := p.qFract[k][0], p.qFract[k][1], p.qFract[k][2]
-		a0 := float32(psAllpassA[0]) * g
-		a1 := float32(psAllpassA[1]) * g
-		a2 := float32(psAllpassA[2]) * g
-		d0, d1 := st.in2[0], st.in2[1]
-		p0, p1, p2 := st.pos[0], st.pos[1], st.pos[2]
-		b := bk[k]
-
-		for n := range lf {
-			x := p.s[n][k]
-			u := phi * d1
-			d1, d0 = d0, x
-
-			qw := q0 * st.w[0][p0]
-			wn := u + scale(qw, a0)
-			u = qw - scale(wn, a0)
-			st.w[0][p0] = wn
-			if p0++; p0 == 3 {
-				p0 = 0
-			}
-
-			qw = q1 * st.w[1][p1]
-			wn = u + scale(qw, a1)
-			u = qw - scale(wn, a1)
-			st.w[1][p1] = wn
-			if p1++; p1 == 4 {
-				p1 = 0
-			}
-
-			qw = q2 * st.w[2][p2]
-			wn = u + scale(qw, a2)
-			u = qw - scale(wn, a2)
-			st.w[2][p2] = wn
-			if p2++; p2 == 5 {
-				p2 = 0
-			}
-
-			p.d[n][k] = scale(u, ratio[n][b])
+		for k, b := range bk {
+			rk[k] = r[b]
 		}
 
-		st.in2[0], st.in2[1] = d0, d1
-		st.pos = [3]int{p0, p1, p2}
-	}
-
-	for k := nAll; k < nb; k++ {
-		l := p.delayLen(k)
-		pos := p.delayPos[k]
-		line := &p.delay[k]
-		b := bk[k]
-		for n := range lf {
-			v := line[pos]
-			line[pos] = p.s[n][k]
-			if pos++; pos == l {
-				pos = 0
-			}
-			p.d[n][k] = scale(v, ratio[n][b])
+		d := p.d[n][:nb]
+		psAllpassRow(d[:nAll], row[:nAll], ap.in2[ap.pos[0]][:nAll], ap.w0[ap.pos[1]][:nAll], ap.w1[ap.pos[2]][:nAll], ap.w2[ap.pos[3]][:nAll], ap.c[:], ap.a[:], rk[:nAll])
+		ap.pos[0] ^= 1
+		if ap.pos[1]++; ap.pos[1] == 3 {
+			ap.pos[1] = 0
 		}
-		p.delayPos[k] = pos
+		if ap.pos[2]++; ap.pos[2] == 4 {
+			ap.pos[2] = 0
+		}
+		if ap.pos[3]++; ap.pos[3] == 5 {
+			ap.pos[3] = 0
+		}
+
+		line := &p.delay[p.delayPos]
+		for k := nAll; k < short; k++ {
+			d[k] = scale(line[k], rk[k])
+			line[k] = row[k]
+		}
+		if p.delayPos++; p.delayPos == 14 {
+			p.delayPos = 0
+		}
+		line = &p.delay[0]
+		for k := short; k < nb; k++ {
+			d[k] = scale(line[k], rk[k])
+			line[k] = row[k]
+		}
 	}
+}
+
+func psAllpassRowGo(d, x, in2, w0, w1, w2, c []complex64, a, r []float32) {
+	x, in2, r = x[:len(d)], in2[:len(d)], r[:len(d)]
+	w0, w1, w2 = w0[:len(d)], w1[:len(d)], w2[:len(d)]
+	for k := range d {
+		u := cmul(c[k], in2[k])
+		in2[k] = x[k]
+		u, w0[k] = psAllpassStage(u, w0[k], c[psAllpass34+k], a[k])
+		u, w1[k] = psAllpassStage(u, w1[k], c[2*psAllpass34+k], a[psAllpass34+k])
+		u, w2[k] = psAllpassStage(u, w2[k], c[3*psAllpass34+k], a[2*psAllpass34+k])
+		d[k] = scale(u, r[k])
+	}
+}
+
+func psAllpassStage(u, w, q complex64, a float32) (complex64, complex64) {
+	qw := cmul(q, w)
+	wn := u + scale(qw, a)
+
+	return qw - scale(wn, a), wn
+}
+
+func cmul(a, b complex64) complex64 {
+	ar, ai, br, bi := real(a), imag(a), real(b), imag(b)
+
+	return complex(ar*br-ai*bi, ar*bi+ai*br)
 }
 
 func scale(c complex64, a float32) complex64 {

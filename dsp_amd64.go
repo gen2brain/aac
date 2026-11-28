@@ -31,6 +31,9 @@ func sbrHFRowAVX2(dst, x0, x1, x2, a0, a1 *complex64, n int)
 func sbrGainRowAVX2(dst, x *complex64, gain, nq *float32, noise *complex64, n int)
 
 //go:noescape
+func psAllpassRowAVX2(d, x, in2, w0, w1, w2, c *complex64, a, r *float32, n int)
+
+//go:noescape
 func dct4PreAVX2(re, im, in, tr, ti *float32, m int)
 
 //go:noescape
@@ -79,6 +82,16 @@ func dspInit() {
 		}
 		if n < len(dst) {
 			sbrGainRowGo(dst[n:], x[n:], g[n:], q[n:], noise[n:])
+		}
+	}
+
+	psAllpassRow = func(d, x, in2, w0, w1, w2, c []complex64, a, r []float32) {
+		n := len(d) &^ 3
+		if n > 0 {
+			psAllpassRowAVX2(&d[0], &x[:n][0], &in2[:n][0], &w0[:n][0], &w1[:n][0], &w2[:n][0], &c[:4*psAllpass34][0], &a[:3*psAllpass34][0], &r[:n][0], n)
+		}
+		if n < len(d) {
+			psAllpassRowGo(d[n:], x[n:], in2[n:], w0[n:], w1[n:], w2[n:], c[n:], a[n:], r[n:])
 		}
 	}
 

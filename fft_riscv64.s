@@ -495,3 +495,80 @@ gainrow:
 	SUB        X17, X16
 	BNEZ       X16, gainrow
 	RET
+
+#define PSSTAGERVV(w, q, a) \
+	VLSEG2E32V (w), V4 \
+	VLSEG2E32V (q), V6 \
+	VLE32V     (a), V8 \
+	VFMULVV    V4, V6, V10 \
+	VFMULVV    V5, V7, V11 \
+	VFSUBVV    V11, V10, V10 \
+	VFMULVV    V5, V6, V11 \
+	VFMULVV    V4, V7, V12 \
+	VFADDVV    V12, V11, V11 \
+	VFMULVV    V8, V10, V12 \
+	VFADDVV    V12, V2, V16 \
+	VFMULVV    V8, V11, V13 \
+	VFADDVV    V13, V3, V17 \
+	VSSEG2E32V V16, (w) \
+	VFMULVV    V8, V16, V12 \
+	VFSUBVV    V12, V10, V2 \
+	VFMULVV    V8, V17, V13 \
+	VFSUBVV    V13, V11, V3
+
+// func psAllpassRowRVV(d, x, in2, w0, w1, w2, c *complex64, a, r *float32, n int)
+TEXT ·psAllpassRowRVV(SB), NOSPLIT, $0-80
+	MOV  d+0(FP), X10
+	MOV  x+8(FP), X11
+	MOV  in2+16(FP), X12
+	MOV  w0+24(FP), X13
+	MOV  w1+32(FP), X14
+	MOV  w2+40(FP), X15
+	MOV  c+48(FP), X16
+	MOV  a+56(FP), X20
+	MOV  r+64(FP), X23
+	MOV  n+72(FP), X24
+	ADD  $400, X16, X17
+	ADD  $800, X16, X18
+	ADD  $1200, X16, X19
+	ADD  $200, X20, X21
+	ADD  $400, X20, X22
+
+aprow:
+	VSETVLI    X24, E32, M1, TA, MA, X25
+	VLSEG2E32V (X12), V0
+	VLSEG2E32V (X16), V6
+	VFMULVV    V0, V6, V2
+	VFMULVV    V1, V7, V10
+	VFSUBVV    V10, V2, V2
+	VFMULVV    V1, V6, V3
+	VFMULVV    V0, V7, V10
+	VFADDVV    V10, V3, V3
+	VLSEG2E32V (X11), V4
+	VSSEG2E32V V4, (X12)
+	PSSTAGERVV(X13, X17, X20)
+	PSSTAGERVV(X14, X18, X21)
+	PSSTAGERVV(X15, X19, X22)
+	VLE32V     (X23), V8
+	VFMULVV    V8, V2, V16
+	VFMULVV    V8, V3, V17
+	VSSEG2E32V V16, (X10)
+	SLLI       $3, X25, X5
+	SLLI       $2, X25, X6
+	ADD        X5, X10
+	ADD        X5, X11
+	ADD        X5, X12
+	ADD        X5, X13
+	ADD        X5, X14
+	ADD        X5, X15
+	ADD        X5, X16
+	ADD        X5, X17
+	ADD        X5, X18
+	ADD        X5, X19
+	ADD        X6, X20
+	ADD        X6, X21
+	ADD        X6, X22
+	ADD        X6, X23
+	SUB        X25, X24
+	BNEZ       X24, aprow
+	RET

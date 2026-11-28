@@ -759,3 +759,58 @@ gainrow:
 
 	VZEROUPPER
 	RET
+
+#define PSSTAGEAVX2(w, qoff, aoff) \
+	VMOVUPS        (w), Y4 \
+	VMOVUPS        qoff(R12), Y5 \
+	CMULAVX2(Y5, Y4, Y6) \
+	VBROADCASTF128 aoff(R13), Y7 \
+	VPERMPS        Y7, Y13, Y7 \
+	VMULPS         Y7, Y6, Y8 \
+	VADDPS         Y8, Y2, Y9 \
+	VMOVUPS        Y9, (w) \
+	VMULPS         Y7, Y9, Y10 \
+	VSUBPS         Y10, Y6, Y2
+
+// func psAllpassRowAVX2(d, x, in2, w0, w1, w2, c *complex64, a, r *float32, n int)
+TEXT ·psAllpassRowAVX2(SB), NOSPLIT, $0-80
+	MOVQ    d+0(FP), DI
+	MOVQ    x+8(FP), SI
+	MOVQ    in2+16(FP), R8
+	MOVQ    w0+24(FP), R9
+	MOVQ    w1+32(FP), R10
+	MOVQ    w2+40(FP), R11
+	MOVQ    c+48(FP), R12
+	MOVQ    a+56(FP), R13
+	MOVQ    r+64(FP), DX
+	MOVQ    n+72(FP), CX
+	SHRQ    $2, CX
+	VMOVDQU dup4<>(SB), Y13
+
+aprow:
+	VMOVUPS (R8), Y0
+	VMOVUPS (R12), Y1
+	CMULAVX2(Y1, Y0, Y2)
+	VMOVUPS (SI), Y3
+	VMOVUPS Y3, (R8)
+	PSSTAGEAVX2(R9, 400, 0)
+	PSSTAGEAVX2(R10, 800, 200)
+	PSSTAGEAVX2(R11, 1200, 400)
+	VBROADCASTF128 (DX), Y7
+	VPERMPS        Y7, Y13, Y7
+	VMULPS         Y7, Y2, Y2
+	VMOVUPS        Y2, (DI)
+	ADDQ           $32, DI
+	ADDQ           $32, SI
+	ADDQ           $32, R8
+	ADDQ           $32, R9
+	ADDQ           $32, R10
+	ADDQ           $32, R11
+	ADDQ           $32, R12
+	ADDQ           $16, R13
+	ADDQ           $16, DX
+	DECQ           CX
+	JNZ            aprow
+
+	VZEROUPPER
+	RET

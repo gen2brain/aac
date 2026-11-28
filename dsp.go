@@ -9,8 +9,9 @@ var (
 	qmfAnaWindow = qmfAnaWindowGo
 	qmfSynWindow = qmfSynWindowGo
 
-	sbrHFRow   = sbrHFRowGo
-	sbrGainRow = sbrGainRowGo
+	sbrHFRow     = sbrHFRowGo
+	sbrGainRow   = sbrGainRowGo
+	psAllpassRow = psAllpassRowGo
 )
 
 func init() {

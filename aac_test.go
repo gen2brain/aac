@@ -713,3 +713,47 @@ func TestSBRRowKernels(t *testing.T) {
 		check("gain row", n, got, want)
 	}
 }
+
+func TestPSAllpassKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(17, 18))
+	cv := func(n int) []complex64 {
+		v := make([]complex64, n)
+		for i := range v {
+			v[i] = complex(float32(rng.Float64()*2-1), float32(rng.Float64()*2-1))
+		}
+		return v
+	}
+	fv := func(n int) []float32 {
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = float32(rng.Float64())
+		}
+		return v
+	}
+	check := func(name string, n int, got, want []complex64) {
+		for i := range want {
+			d := complex128(got[i] - want[i])
+			e := math.Hypot(real(d), imag(d))
+			if runtime.GOARCH == "amd64" && e != 0 || e > 1e-5 {
+				t.Fatalf("%s n=%d index %d: %v, want %v", name, n, i, got[i], want[i])
+			}
+		}
+	}
+
+	c, a := cv(4*psAllpass34), fv(3*psAllpass34)
+	for n := 1; n <= psAllpass34; n++ {
+		x, r := cv(n), fv(n)
+		var st, ref [4][]complex64
+		for i := range st {
+			st[i] = cv(n)
+			ref[i] = slices.Clone(st[i])
+		}
+		got, want := make([]complex64, n), make([]complex64, n)
+		psAllpassRow(got, x, st[0], st[1], st[2], st[3], c, a, r)
+		psAllpassRowGo(want, x, ref[0], ref[1], ref[2], ref[3], c, a, r)
+		check("d", n, got, want)
+		for i := range st {
+			check(fmt.Sprintf("state %d", i), n, st[i], ref[i])
+		}
+	}
+}
