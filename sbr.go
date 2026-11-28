@@ -57,7 +57,7 @@ type sbrGrid struct {
 	pointer  int
 	ampRes   bool
 	tE       [sbrMaxEnv + 1]int
-	tQ       [3]int
+	tQmid    int
 	lA       int
 }
 
@@ -273,10 +273,7 @@ func (g *sbrGrid) times(slots int) error {
 		return ErrInvalid
 	}
 
-	g.tQ[0] = g.tE[0]
-	if le == 1 {
-		g.tQ[1] = g.tE[1]
-	} else {
+	if le > 1 {
 		mid := 0
 		switch g.class {
 		case sbrFixFix:
@@ -300,7 +297,7 @@ func (g *sbrGrid) times(slots int) error {
 		if mid <= 0 || mid >= le {
 			return ErrInvalid
 		}
-		g.tQ[1], g.tQ[2] = g.tE[mid], g.tE[le]
+		g.tQmid = g.tE[mid]
 	}
 
 	g.lA = -1

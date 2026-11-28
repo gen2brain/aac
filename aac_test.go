@@ -1044,7 +1044,7 @@ func TestExp2Tables(t *testing.T) {
 func (t *imdct) transform(out, in []float32) {
 	m := t.m
 	h := m / 2
-	u := t.u[:m]
+	u := make([]float32, m)
 	out = out[:2*m]
 
 	t.dct4(u, in)

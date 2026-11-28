@@ -236,7 +236,7 @@ func (s *sbrState) parse(br *bitReader, kind int, crc bool, end int) error {
 
 	if br.bit() {
 		h := readSBRHeader(br)
-		if !s.hasHeader || h.geometry(&s.header) || s.tables == nil {
+		if !s.hasHeader || h.geometry(&s.header) {
 			t, err := newSBRTables(s.fs, &h)
 			if err != nil {
 				return err
@@ -557,7 +557,11 @@ func (s *sbrState) dequantCoupled() {
 	}
 
 	for l := range g.numEnv {
-		for k := range sbrMaxBands {
+		n := s.tables.nLow
+		if g.freqRes[l] {
+			n = s.tables.nHigh
+		}
+		for k := range n {
 			avg := 64 * exp2Half64(step*l0.eAbs[l][k]+2)
 			ratio := exp2Half64(24 - step*l1.eAbs[l][k])
 			l0.eOrig[l][k] = float32(avg / (1 + ratio))
@@ -853,7 +857,7 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 		}
 
 		kq := 0
-		if g.numNoise == 2 && g.tE[l] >= g.tQ[1] {
+		if g.numNoise == 2 && g.tE[l] >= g.tQmid {
 			kq = 1
 		}
 
@@ -1119,7 +1123,7 @@ func (s *sbrState) process(c int, in, out, right []float32) {
 	ch.analyze(s.ana, in, s.slots)
 
 	kx := 32
-	if s.valid && s.tables != nil {
+	if s.valid {
 		kx = s.tables.kx
 	}
 	for c := sbrHFGen; c < sbrHFGen+lf; c++ {
@@ -1128,7 +1132,7 @@ func (s *sbrState) process(c int, in, out, right []float32) {
 
 	xs := &s.xs
 	top := 0
-	if !s.valid || s.tables == nil {
+	if !s.valid {
 		for l := range lf {
 			xs[l] = [64]complex64{}
 			copy(xs[l][:32], ch.xLow[l+sbrHFAdj][:])

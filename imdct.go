@@ -200,7 +200,6 @@ type imdct struct {
 	ti  []float32
 	re  []float32
 	im  []float32
-	u   []float32
 }
 
 func newIMDCT(n int, scale float64) *imdct {
@@ -211,7 +210,6 @@ func newIMDCT(n int, scale float64) *imdct {
 		ti: make([]float32, m/2),
 		re: make([]float32, m/2),
 		im: make([]float32, m/2),
-		u:  make([]float32, m),
 	}
 
 	t.fft = newFFT(m / 2)

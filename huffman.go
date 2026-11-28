@@ -18,16 +18,10 @@ type huffTable struct {
 
 const huffSub = 1 << 5
 
-type specTable struct {
-	bits  uint
-	prim  uint
-	table []uint32
-}
-
 var (
 	huffOnce   sync.Once
 	huffTables [12]huffTable
-	specTables [12]specTable
+	specTables [12]huffTable
 )
 
 var cbLav = [12]int{0, 1, 1, 2, 2, 4, 4, 7, 7, 12, 12, 16}
@@ -109,7 +103,7 @@ func initHuff() {
 			}
 
 			h := &huffTables[cb]
-			st := specTable{bits: h.bits, prim: h.prim, table: make([]uint32, len(h.table))}
+			st := huffTable{bits: h.bits, prim: h.prim, table: make([]uint32, len(h.table))}
 			for i, e := range h.table {
 				if e&huffSub != 0 || e&0x1f == 0 {
 					st.table[i] = e
@@ -141,7 +135,7 @@ func initHuff() {
 	})
 }
 
-func (b *bitReader) specSigns(t *specTable) (uint32, int32) {
+func (b *bitReader) specSigns(t *huffTable) (uint32, int32) {
 	if b.n < 32 {
 		b.refill()
 	}

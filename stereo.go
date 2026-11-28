@@ -118,7 +118,6 @@ func (d *Decoder) intensity(r *ics, msPresent int, ls, rs []float32) {
 }
 
 func (d *Decoder) applyTNS(info *icsInfo, tns *tnsData, spec []float32) {
-
 	maxBands := tnsMaxBandsLong[d.sfIndex]
 	if info.seq == eightShort {
 		maxBands = tnsMaxBandsShort[d.sfIndex]
