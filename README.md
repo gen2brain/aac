@@ -13,6 +13,7 @@ From MP4 or Matroska, with the AudioSpecificConfig of the track and one access u
 cfg, err := aac.ParseConfig(asc)
 dec, err := aac.NewDecoder(cfg)
 
+var pcm []float32
 for _, au := range packets {
     pcm, err = dec.Decode(pcm[:0], au)
     ...
@@ -24,8 +25,14 @@ From ADTS, a frame at a time:
 ```go
 h, err := aac.ParseADTS(data)
 dec, err := aac.NewDecoder(h.Config)
-pcm, err = dec.DecodeADTS(pcm[:0], data[:h.FrameLength])
+
+var pcm []float32
+pcm, err = dec.DecodeADTS(pcm[:0], data)
+data = data[h.FrameLength:]
 ```
+
+ADTS signals HE-AAC implicitly, so `dec.Config()` gives the output rate and channels after the
+first frame.
 
 Samples are float32 in [-1, 1], interleaved, in WAVE channel order.
 
@@ -35,7 +42,7 @@ AAC-LC, HE-AAC (SBR, including downsampled SBR) and HE-AAC v2 (parametric stereo
 sampling rate, 1024 and 960 sample frames, 1 to 8 channels (channel configurations 1-7, 11, 12,
 14 and program config elements),
 M/S and intensity stereo, PNS, TNS, pulse data, coupling channels, ADTS with CRC and multiple raw
-data blocks. It passes the ISO/IEC 14496-26 AAC-LC conformance streams.
+data blocks (the CRC is not checked). It passes the ISO/IEC 14496-26 AAC-LC conformance streams.
 
 Mono HE-AAC streams decode to two channels, since parametric stereo may start at any frame.
 
