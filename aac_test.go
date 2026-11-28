@@ -309,6 +309,111 @@ func TestADTSCRC(t *testing.T) {
 	}
 }
 
+func TestADTSBlocks(t *testing.T) {
+	data, err := os.ReadFile("testdata/lc_44100.aac")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want, _, err := decodeADTS(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var raws [][]byte
+	var hdr []byte
+	for len(data) > 0 {
+		h, err := ParseADTS(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hdr = data[:7]
+		raws = append(raws, data[7:h.FrameLength])
+		data = data[h.FrameLength:]
+	}
+
+	for _, crc := range []bool{false, true} {
+		var out []byte
+		for i := 0; i < len(raws); i += 2 {
+			blocks := raws[i:min(i+2, len(raws))]
+			var body []byte
+			if crc && len(blocks) > 1 {
+				body = append(body, 0, 0, 0, 0)
+			}
+			for _, r := range blocks {
+				body = append(body, r...)
+				if crc && len(blocks) > 1 {
+					body = append(body, 0xbe, 0xef)
+				}
+			}
+			if crc && len(blocks) == 1 {
+				body = append([]byte{0xbe, 0xef}, body...)
+			}
+
+			h := append([]byte(nil), hdr...)
+			if crc {
+				h[1] &^= 1
+			}
+			n := len(h) + len(body)
+			h[3] = h[3]&^3 | byte(n>>11)
+			h[4] = byte(n >> 3)
+			h[5] = h[5]&0x1f | byte(n&7)<<5
+			h[6] = h[6]&^3 | byte(len(blocks)-1)
+			out = append(out, h...)
+			out = append(out, body...)
+		}
+
+		got, _, err := decodeADTS(t, out)
+		if err != nil {
+			t.Fatalf("crc=%v: %v", crc, err)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("crc=%v: multi-block output differs (%d samples, want %d)", crc, len(got), len(want))
+		}
+	}
+}
+
+func TestADTSErrors(t *testing.T) {
+	data, err := os.ReadFile("testdata/lc_44100.aac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := ParseADTS(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := data[:h.FrameLength]
+
+	mod := func(f func(b []byte)) []byte {
+		b := slices.Clone(frame)
+		f(b)
+		return b
+	}
+	for name, b := range map[string][]byte{
+		"short":    frame[:6],
+		"sync":     mod(func(b []byte) { b[0] = 0 }),
+		"rate":     mod(func(b []byte) { b[2] = b[2]&^0x3c | 13<<2 }),
+		"length":   mod(func(b []byte) { b[3] &^= 3; b[4] = 0; b[5] &= 0x1f }),
+		"crc size": mod(func(b []byte) { b[1] &^= 1; b[3] &^= 3; b[4] = 1; b[5] &= 0x1f }),
+	} {
+		if _, err := ParseADTS(b); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
+		}
+	}
+
+	dec, err := NewDecoder(h.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := mod(func(b []byte) { b[2] = b[2]&^0x3c | 3<<2 })
+	if _, err := dec.DecodeADTS(nil, other); !errors.Is(err, ErrInvalid) {
+		t.Errorf("rate change: %v, want ErrInvalid", err)
+	}
+	if _, err := dec.DecodeADTS(nil, frame[:h.FrameLength-1]); !errors.Is(err, ErrInvalid) {
+		t.Errorf("truncated frame: %v, want ErrInvalid", err)
+	}
+}
+
 func TestParseConfig(t *testing.T) {
 	tests := []struct {
 		asc      string
@@ -1003,11 +1108,14 @@ func BenchmarkFFT(b *testing.B) {
 	for _, n := range []int{32, 64, 256, 512} {
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
 			f := newFFT(n)
-			re, im := make([]float32, n), make([]float32, n)
-			for i := range re {
-				re[i], im[i] = float32(i%7)-3, float32(i%5)-2
+			r0, i0 := make([]float32, n), make([]float32, n)
+			for i := range r0 {
+				r0[i], i0[i] = float32(i%7)-3, float32(i%5)-2
 			}
+			re, im := make([]float32, n), make([]float32, n)
 			for range b.N {
+				copy(re, r0)
+				copy(im, i0)
 				f.inverse(re, im)
 			}
 		})

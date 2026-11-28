@@ -541,7 +541,7 @@ func TestConformance(t *testing.T) {
 	sub, _ := filepath.Glob(filepath.Join(dir, "compressedMp4", "*", "*.mp4"))
 	files = append(files, sub...)
 	if len(files) == 0 {
-		t.Skip("no conformance streams in CONFORMANCE_DIR")
+		t.Fatalf("no conformance streams in %s", dir)
 	}
 
 	var exact, wrong, refused, failed, unverified []string
