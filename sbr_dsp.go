@@ -2,7 +2,6 @@ package aac
 
 import (
 	"math"
-	"sync"
 )
 
 const sbrCols = sbrMaxSlots + sbrHFGen
@@ -80,11 +79,14 @@ type sbrState struct {
 	psL [sbrMaxSlots][64]complex64
 	psR [sbrMaxSlots][64]complex64
 	psV qmfRing
+
+	ana  *qmfAnalysis
+	syn  *qmfSynthesis
+	dsyn *qmfBank
 }
 
 type qmfAnalysis struct {
 	fft *fft
-	tw  [6][32]float32
 	re  [32]float32
 	im  [32]float32
 }
@@ -100,13 +102,6 @@ func cis(x float64) complex128 {
 
 	return complex(c, s)
 }
-
-var (
-	qmfOnce sync.Once
-	qmfAna  *qmfAnalysis
-	qmfSyn  *qmfSynthesis
-	qmfDown *qmfBank
-)
 
 type qmfBank struct {
 	fft  *fft
@@ -137,35 +132,41 @@ func newQMFSynthesis() *qmfSynthesis {
 	return &qmfSynthesis{dct: newIMDCT(128, 1.0/64)}
 }
 
-func initQMF() {
-	qmfOnce.Do(func() {
-		qmfAna = &qmfAnalysis{fft: newFFT(32)}
-		tw := &qmfAna.tw
-		for m := range 32 {
-			c := complex64(cis(math.Pi * float64(m) / 32))
-			tw[0][m], tw[1][m] = real(c), imag(c)
-		}
-		for k := range 32 {
-			r := cis(-math.Pi * (float64(k) + 0.5) / 128)
-			a, b := complex64(r), complex64(r*cis(math.Pi*float64(2*k+1)/64)*-1i)
-			tw[2][k], tw[3][k] = real(a), imag(a)
-			tw[4][k], tw[5][k] = real(b), imag(b)
-		}
-		qmfSyn = newQMFSynthesis()
-		qmfDown = &qmfBank{fft: newFFT(64), pre: make([]complex64, 32), post: make([]complex64, 64), re: make([]float32, 64), im: make([]float32, 64)}
-		for k := range 32 {
-			qmfDown.pre[k] = complex64(cis(-127.5*math.Pi*(float64(k)+0.5)/64) / 64)
-		}
-		for n := range 64 {
-			qmfDown.post[n] = complex64(cis(math.Pi * float64(n) / 64))
-		}
-	})
+var qmfAnaTw = func() (tw [6][32]float32) {
+	for m := range 32 {
+		c := complex64(cis(math.Pi * float64(m) / 32))
+		tw[0][m], tw[1][m] = real(c), imag(c)
+	}
+	for k := range 32 {
+		r := cis(-math.Pi * (float64(k) + 0.5) / 128)
+		a, b := complex64(r), complex64(r*cis(math.Pi*float64(2*k+1)/64)*-1i)
+		tw[2][k], tw[3][k] = real(a), imag(a)
+		tw[4][k], tw[5][k] = real(b), imag(b)
+	}
+
+	return tw
+}()
+
+func newQMFAnalysis() *qmfAnalysis {
+	return &qmfAnalysis{fft: newFFT(32)}
+}
+
+func newQMFDown() *qmfBank {
+	q := &qmfBank{fft: newFFT(64), pre: make([]complex64, 32), post: make([]complex64, 64), re: make([]float32, 64), im: make([]float32, 64)}
+	for k := range 32 {
+		q.pre[k] = complex64(cis(-127.5*math.Pi*(float64(k)+0.5)/64) / 64)
+	}
+	for n := range 64 {
+		q.post[n] = complex64(cis(math.Pi * float64(n) / 64))
+	}
+
+	return q
 }
 
 func (q *qmfAnalysis) analyze(u *[64]float32, out *[32]complex64) {
-	qmfAnaPre(&q.re, &q.im, u, &q.tw)
+	qmfAnaPre(&q.re, &q.im, u, &qmfAnaTw)
 	or, oi := q.fft.inverse(q.re[:], q.im[:])
-	qmfAnaPost(out, (*[32]float32)(or), (*[32]float32)(oi), &q.tw)
+	qmfAnaPost(out, (*[32]float32)(or), (*[32]float32)(oi), &qmfAnaTw)
 }
 
 func qmfAnaPreGo(re, im *[32]float32, u *[64]float32, tw *[6][32]float32) {
@@ -209,9 +210,8 @@ func qmfSynPostGo(v *[128]float32, c, s *[64]float32) {
 
 func newSBRState(fs, frame int) *sbrState {
 	initSBRHuff()
-	initQMF()
 
-	s := &sbrState{fs: fs, slots: 16}
+	s := &sbrState{fs: fs, slots: 16, ana: newQMFAnalysis(), syn: newQMFSynthesis(), dsyn: newQMFDown()}
 	if frame == 960 {
 		s.slots = 15
 	}
@@ -561,7 +561,7 @@ func (r *qmfRing) mirror(blk, size int) {
 	copy(r.v[r.pos+size:r.pos+size+blk], r.v[r.pos:r.pos+blk])
 }
 
-func (ch *sbrChannel) analyze(in []float32, slots int) {
+func (ch *sbrChannel) analyze(ana *qmfAnalysis, in []float32, slots int) {
 	copy(ch.xLow[:sbrHFGen], ch.xLow[2*slots:2*slots+sbrHFGen])
 
 	u := &ch.u
@@ -576,21 +576,21 @@ func (ch *sbrChannel) analyze(in []float32, slots int) {
 
 		qmfAnaWindow(u, x, anaWin)
 
-		qmfAna.analyze(u, &ch.xLow[sbrHFGen+sl])
+		ana.analyze(u, &ch.xLow[sbrHFGen+sl])
 	}
 }
 
 func (s *sbrState) synth(r *qmfRing, x *[64]complex64, out []float32, l int) {
 	if s.down {
-		synthesizeDown(r, x, out[l*32:])
+		synthesizeDown(s.dsyn, r, x, out[l*32:])
 	} else {
-		synthesize(r, x, out[l*64:])
+		synthesize(s.syn, r, x, out[l*64:])
 	}
 }
 
-func synthesizeDown(r *qmfRing, x *[64]complex64, out []float32) {
+func synthesizeDown(q *qmfBank, r *qmfRing, x *[64]complex64, out []float32) {
 	v := r.next(64, 640)[:640]
-	qmfDown.synthesize(x[:32], v[:64])
+	q.synthesize(x[:32], v[:64])
 	r.mirror(64, 640)
 
 	out = out[:32]
@@ -603,9 +603,9 @@ func synthesizeDown(r *qmfRing, x *[64]complex64, out []float32) {
 	}
 }
 
-func synthesize(r *qmfRing, x *[64]complex64, out []float32) {
+func synthesize(q *qmfSynthesis, r *qmfRing, x *[64]complex64, out []float32) {
 	v := r.next(128, 1280)[:1280]
-	qmfSyn.synthesize(x[:], v[:128])
+	q.synthesize(x[:], v[:128])
 	r.mirror(128, 1280)
 
 	qmfSynWindow(out[:64], v)
@@ -1091,7 +1091,7 @@ func (s *sbrState) process(c int, in, out, right []float32) {
 	ch := s.channel(c)
 	lf := 2 * s.slots
 
-	ch.analyze(in, s.slots)
+	ch.analyze(s.ana, in, s.slots)
 
 	kx := 32
 	if s.valid && s.tables != nil {

@@ -497,7 +497,6 @@ func BenchmarkDecode(b *testing.B) {
 }
 
 func BenchmarkKernels(b *testing.B) {
-	initQMF()
 	rng := rand.New(rand.NewPCG(9, 9))
 	fill := func(x []float32) {
 		for i := range x {
@@ -517,15 +516,17 @@ func BenchmarkKernels(b *testing.B) {
 	}
 
 	b.Run("qmfAnalysis", func(b *testing.B) {
+		ana := newQMFAnalysis()
 		var u [64]float32
 		var w [32]complex64
 		fill(u[:])
 		for range b.N {
-			qmfAna.analyze(&u, &w)
+			ana.analyze(&u, &w)
 		}
 	})
 
 	b.Run("qmfSynthesis", func(b *testing.B) {
+		syn := newQMFSynthesis()
 		var v qmfRing
 		var x [64]complex64
 		var out [64]float32
@@ -533,13 +534,12 @@ func BenchmarkKernels(b *testing.B) {
 			x[i] = complex(float32(rng.Float64()), float32(rng.Float64()))
 		}
 		for range b.N {
-			synthesize(&v, &x, out[:])
+			synthesize(syn, &v, &x, out[:])
 		}
 	})
 }
 
 func TestQMF(t *testing.T) {
-	initQMF()
 	rng := rand.New(rand.NewPCG(5, 6))
 
 	var u [64]float32
@@ -547,7 +547,7 @@ func TestQMF(t *testing.T) {
 		u[i] = float32(rng.Float64()*2 - 1)
 	}
 	var got [32]complex64
-	qmfAna.analyze(&u, &got)
+	newQMFAnalysis().analyze(&u, &got)
 	for k := range 32 {
 		var want complex128
 		for n := range 64 {
@@ -564,7 +564,7 @@ func TestQMF(t *testing.T) {
 		}
 		bands int
 		off   float64
-	}{{qmfSyn, 64, 255}, {qmfDown, 32, 127.5}} {
+	}{{newQMFSynthesis(), 64, 255}, {newQMFDown(), 32, 127.5}} {
 		x := make([]complex64, tc.bands)
 		for k := range x {
 			x[k] = complex(float32(rng.Float64()*2-1), float32(rng.Float64()*2-1))
@@ -815,9 +815,8 @@ func TestPSMixKernels(t *testing.T) {
 }
 
 func TestQMFTwiddleKernels(t *testing.T) {
-	initQMF()
 	rng := rand.New(rand.NewPCG(23, 24))
-	tw := &qmfAna.tw
+	tw := &qmfAnaTw
 	exact := func(name string, got, want []float32) {
 		for i := range want {
 			if d := math.Abs(float64(got[i] - want[i])); runtime.GOARCH == "amd64" && d != 0 || d > 1e-5 {
@@ -1043,6 +1042,39 @@ func TestFFT32Kernel(t *testing.T) {
 					t.Fatalf("index %d: %v, want %v", i, p[0], p[1])
 				}
 			}
+		}
+	}
+}
+
+func TestConcurrentDecoders(t *testing.T) {
+	names := []string{"he_44100", "hev2_44100", "he_mono_32000", "lc_44100"}
+	want := make([][]float32, len(names))
+	data := make([][]byte, len(names))
+	for i, name := range names {
+		var err error
+		if data[i], err = os.ReadFile("testdata/" + name + ".aac"); err != nil {
+			t.Fatal(err)
+		}
+		if want[i], _, err = decodeADTS(t, data[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	errs := make(chan error, 4*len(names))
+	for range 4 {
+		for i := range names {
+			go func() {
+				got, _, err := decodeADTS(t, data[i])
+				if err == nil && !slices.Equal(got, want[i]) {
+					err = fmt.Errorf("%s: concurrent decode differs", names[i])
+				}
+				errs <- err
+			}()
+		}
+	}
+	for range 4 * len(names) {
+		if err := <-errs; err != nil {
+			t.Error(err)
 		}
 	}
 }
