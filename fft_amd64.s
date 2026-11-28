@@ -1137,3 +1137,43 @@ covrow:
 
 	VZEROUPPER
 	RET
+
+// func sbrSmoothRowAVX2(dst, r0, r1, r2, r3, r4, h *float32, n int)
+TEXT ·sbrSmoothRowAVX2(SB), NOSPLIT, $0-64
+	MOVQ         dst+0(FP), DI
+	MOVQ         r0+8(FP), SI
+	MOVQ         r1+16(FP), R8
+	MOVQ         r2+24(FP), R9
+	MOVQ         r3+32(FP), R10
+	MOVQ         r4+40(FP), R11
+	MOVQ         h+48(FP), DX
+	MOVQ         n+56(FP), CX
+	VBROADCASTSS (DX), Y8
+	VBROADCASTSS 4(DX), Y9
+	VBROADCASTSS 8(DX), Y10
+	VBROADCASTSS 12(DX), Y11
+	VBROADCASTSS 16(DX), Y12
+	SHRQ         $3, CX
+
+smooth:
+	VMULPS  (SI), Y8, Y0
+	VMULPS  (R8), Y9, Y1
+	VADDPS  Y1, Y0, Y0
+	VMULPS  (R9), Y10, Y1
+	VADDPS  Y1, Y0, Y0
+	VMULPS  (R10), Y11, Y1
+	VADDPS  Y1, Y0, Y0
+	VMULPS  (R11), Y12, Y1
+	VADDPS  Y1, Y0, Y0
+	VMOVUPS Y0, (DI)
+	ADDQ    $32, DI
+	ADDQ    $32, SI
+	ADDQ    $32, R8
+	ADDQ    $32, R9
+	ADDQ    $32, R10
+	ADDQ    $32, R11
+	DECQ    CX
+	JNZ     smooth
+
+	VZEROUPPER
+	RET

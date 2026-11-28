@@ -893,3 +893,26 @@ func TestSBRCovKernels(t *testing.T) {
 		}
 	}
 }
+
+func TestSBRSmoothKernels(t *testing.T) {
+	rng := rand.New(rand.NewPCG(27, 28))
+	fv := func(n int) []float32 {
+		v := make([]float32, n)
+		for i := range v {
+			v[i] = float32(rng.Float64() * 4)
+		}
+		return v
+	}
+
+	for n := 1; n <= sbrMaxBands; n++ {
+		r0, r1, r2, r3, r4 := fv(n), fv(n), fv(n), fv(n), fv(n)
+		got, want := make([]float32, n), make([]float32, n)
+		sbrSmoothRow(got, r0, r1, r2, r3, r4)
+		sbrSmoothRowGo(want, r0, r1, r2, r3, r4)
+		for i := range want {
+			if d := math.Abs(float64(got[i] - want[i])); runtime.GOARCH == "amd64" && d != 0 || d > 1e-5 {
+				t.Fatalf("n=%d index %d: %v, want %v", n, i, got[i], want[i])
+			}
+		}
+	}
+}

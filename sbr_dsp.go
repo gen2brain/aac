@@ -63,13 +63,17 @@ type sbrState struct {
 	psBits int
 	down   bool
 
-	gTemp [sbrCols + 4][sbrMaxBands]float32
-	qTemp [sbrCols + 4][sbrMaxBands]float32
-	gRow  [sbrMaxBands]float32
-	qRow  [sbrMaxBands]float32
-	a0    [sbrMaxBands]complex64
-	a1    [sbrMaxBands]complex64
-	cov   [8][32]float64
+	gPtr   [sbrCols + 4]*[sbrMaxBands]float32
+	qPtr   [sbrCols + 4]*[sbrMaxBands]float32
+	gRow   [sbrMaxBands]float32
+	qRow   [sbrMaxBands]float32
+	gBoost [sbrMaxEnv][sbrMaxBands]float32
+	qBoost [sbrMaxEnv][sbrMaxBands]float32
+	qEff   [sbrMaxEnv][sbrMaxBands]float32
+	zero   [sbrMaxBands]float32
+	a0     [sbrMaxBands]complex64
+	a1     [sbrMaxBands]complex64
+	cov    [8][32]float64
 
 	ps  *psState
 	xs  [sbrMaxSlots + psLookahead][64]complex64
@@ -858,13 +862,14 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 		lo, hi := 2*g.tE[l]+sbrHFAdj, 2*g.tE[l+1]+sbrHFAdj
 		width := float32(hi - lo)
 		if h.interpolFreq {
-			for i := range m {
-				var sum float32
-				for c := lo; c < hi; c++ {
-					v := ch.xHigh[c][kx+i]
-					sum += real(v)*real(v) + imag(v)*imag(v)
+			sum := eCurr[l][:m]
+			for c := lo; c < hi; c++ {
+				for i, v := range ch.xHigh[c][kx : kx+m] {
+					sum[i] += real(v)*real(v) + imag(v)*imag(v)
 				}
-				eCurr[l][i] = sum / width
+			}
+			for i := range sum {
+				sum[i] /= width
 			}
 		} else {
 			for b := range len(f0) - 1 {
@@ -884,7 +889,12 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 	}
 
 	limGain := sbrLimGain[h.limiterGains]
-	var gBoost, qBoost, sBoost [sbrMaxEnv][sbrMaxBands]float32
+	gBoost, qBoost := &s.gBoost, &s.qBoost
+	for l := range le {
+		clear(gBoost[l][:])
+		clear(qBoost[l][:])
+	}
+	var sBoost [sbrMaxEnv][sbrMaxBands]float32
 
 	for l := range le {
 		dl := float32(1)
@@ -955,12 +965,12 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 	i0, iEnd := 2*g.tE[0], 2*g.tE[le]
 	n := iEnd - i0
 
-	gTemp, qTemp := &s.gTemp, &s.qTemp
+	gPtr, qPtr := &s.gPtr, &s.qPtr
 	for j := range hsl {
 		if ch.haveTail {
-			gTemp[j], qTemp[j] = ch.gTail[j], ch.qTail[j]
+			gPtr[j], qPtr[j] = &ch.gTail[j], &ch.qTail[j]
 		} else {
-			gTemp[j], qTemp[j] = gBoost[0], qBoost[0]
+			gPtr[j], qPtr[j] = &gBoost[0], &qBoost[0]
 		}
 	}
 
@@ -976,7 +986,7 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 
 	for c := range n {
 		l := env(i0 + c)
-		gTemp[c+hsl], qTemp[c+hsl] = gBoost[l], qBoost[l]
+		gPtr[c+hsl], qPtr[c+hsl] = &gBoost[l], &qBoost[l]
 	}
 
 	y := &ch.ys[ch.yi]
@@ -989,47 +999,46 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 
 	var sines [sbrMaxEnv]bool
 	for l := range le {
+		quiet := l == g.lA || l == laPrev
 		for j := range m {
 			sines[l] = sines[l] || sIndex[l][j]
+			q := qBoost[l][j]
+			if quiet || sBoost[l][j] != 0 {
+				q = 0
+			}
+			s.qEff[l][j] = q
 		}
 	}
 
-	gRow, qRow := &s.gRow, &s.qRow
 	fSine := ch.indexSine
 	for c := range n {
 		i := i0 + c
 		l := env(i)
 		col := i + sbrHFAdj
-		smooth := l != g.lA && l != laPrev && hsl != 0
 		quiet := l == g.lA || l == laPrev
 		fSine = (ch.indexSine + c) % 4
 		phi := sbrPhi[fSine]
 
-		for j := range m {
-			gf := gTemp[c+hsl][j]
-			if smooth {
-				gf = 0
-				for q := 0; q <= hsl; q++ {
-					gf += gTemp[c+hsl-q][j] * sbrHSmooth[q]
+		gRow, qRow := gBoost[l][:m], s.qEff[l][:m]
+		switch {
+		case quiet:
+			qRow = s.zero[:m]
+		case hsl != 0:
+			gRow, qRow = s.gRow[:m], s.qRow[:m]
+			gp, qp := gPtr[c:c+hsl+1], qPtr[c:c+hsl+1]
+			sbrSmoothRow(gRow, gp[4][:m], gp[3][:m], gp[2][:m], gp[1][:m], gp[0][:m])
+			sbrSmoothRow(qRow, qp[4][:m], qp[3][:m], qp[2][:m], qp[1][:m], qp[0][:m])
+			if sines[l] {
+				for j, v := range sBoost[l][:m] {
+					if v != 0 {
+						qRow[j] = 0
+					}
 				}
 			}
-			gRow[j] = gf
-
-			var qf float32
-			switch {
-			case quiet || sBoost[l][j] != 0:
-			case hsl != 0:
-				for q := 0; q <= hsl; q++ {
-					qf += qTemp[c+hsl-q][j] * sbrHSmooth[q]
-				}
-			default:
-				qf = qTemp[c+hsl][j]
-			}
-			qRow[j] = qf
 		}
 
 		start := (ch.indexNoise + c*m + 1) % 512
-		sbrGainRow(y[col][kx:kx+m], ch.xHigh[col][kx:kx+m], gRow[:m], qRow[:m], sbrNoise2[start:start+m])
+		sbrGainRow(y[col][kx:kx+m], ch.xHigh[col][kx:kx+m], gRow, qRow, sbrNoise2[start:start+m])
 
 		if sines[l] {
 			for j := range m {
@@ -1054,7 +1063,7 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 
 	if hsl > 0 {
 		for j := range hsl {
-			ch.gTail[j], ch.qTail[j] = gTemp[n+j], qTemp[n+j]
+			ch.gTail[j], ch.qTail[j] = *gPtr[n+j], *qPtr[n+j]
 		}
 		ch.haveTail = true
 	}
@@ -1066,6 +1075,15 @@ func (s *sbrState) adjust(ch *sbrChannel, f *sbrFrame) {
 }
 
 func sqrt32(x float32) float32 { return float32(math.Sqrt(float64(x))) }
+
+func sbrSmoothRowGo(dst, r0, r1, r2, r3, r4 []float32) {
+	n := len(dst)
+	r0, r1, r2, r3, r4 = r0[:n], r1[:n], r2[:n], r3[:n], r4[:n]
+	h0, h1, h2, h3, h4 := sbrHSmooth[0], sbrHSmooth[1], sbrHSmooth[2], sbrHSmooth[3], sbrHSmooth[4]
+	for j := range dst {
+		dst[j] = r0[j]*h0 + r1[j]*h1 + r2[j]*h2 + r3[j]*h3 + r4[j]*h4
+	}
+}
 
 func (s *sbrState) process(c int, in, out, right []float32) {
 	ch := s.channel(c)

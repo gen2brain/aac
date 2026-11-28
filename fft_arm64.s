@@ -850,3 +850,40 @@ covrow:
 	SUBS $1, R2
 	BNE  covgroup
 	RET
+
+// func sbrSmoothRowNEON(dst, r0, r1, r2, r3, r4, h *float32, n int)
+TEXT ·sbrSmoothRowNEON(SB), NOSPLIT, $0-64
+	MOVD  dst+0(FP), R0
+	MOVD  r0+8(FP), R1
+	MOVD  r1+16(FP), R2
+	MOVD  r2+24(FP), R3
+	MOVD  r3+32(FP), R4
+	MOVD  r4+40(FP), R5
+	MOVD  h+48(FP), R6
+	MOVD  n+56(FP), R7
+	VLD1R.P 4(R6), [V8.S4]
+	VLD1R.P 4(R6), [V9.S4]
+	VLD1R.P 4(R6), [V10.S4]
+	VLD1R.P 4(R6), [V11.S4]
+	VLD1R   (R6), [V12.S4]
+	LSR   $2, R7
+
+smooth:
+	VLD1.P 16(R1), [V0.S4]
+	VLD1.P 16(R2), [V1.S4]
+	VLD1.P 16(R3), [V2.S4]
+	VLD1.P 16(R4), [V3.S4]
+	VLD1.P 16(R5), [V4.S4]
+	VFMUL  V8.S4, V0.S4, V0.S4
+	VFMUL  V9.S4, V1.S4, V1.S4
+	VFADD  V1.S4, V0.S4, V0.S4
+	VFMUL  V10.S4, V2.S4, V2.S4
+	VFADD  V2.S4, V0.S4, V0.S4
+	VFMUL  V11.S4, V3.S4, V3.S4
+	VFADD  V3.S4, V0.S4, V0.S4
+	VFMUL  V12.S4, V4.S4, V4.S4
+	VFADD  V4.S4, V0.S4, V0.S4
+	VST1.P [V0.S4], 16(R0)
+	SUBS   $1, R7
+	BNE    smooth
+	RET

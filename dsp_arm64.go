@@ -53,6 +53,9 @@ func qmfSynPostNEON(v, c, s *float32)
 //go:noescape
 func sbrCovNEON(cov *float64, x *complex64, n, lf int)
 
+//go:noescape
+func sbrSmoothRowNEON(dst, r0, r1, r2, r3, r4, h *float32, n int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		switch {
@@ -170,6 +173,16 @@ func dspInit() {
 		}
 		if lo+n < hi {
 			sbrCovGo(cov, xl, lo+n, hi, lf)
+		}
+	}
+
+	sbrSmoothRow = func(dst, r0, r1, r2, r3, r4 []float32) {
+		n := len(dst) &^ 3
+		if n > 0 {
+			sbrSmoothRowNEON(&dst[0], &r0[:n][0], &r1[:n][0], &r2[:n][0], &r3[:n][0], &r4[:n][0], &sbrHSmooth[0], n)
+		}
+		if n < len(dst) {
+			sbrSmoothRowGo(dst[n:], r0[n:], r1[n:], r2[n:], r3[n:], r4[n:])
 		}
 	}
 }

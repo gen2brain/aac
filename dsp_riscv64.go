@@ -53,6 +53,9 @@ func qmfSynPostRVV(v, c, s *float32)
 //go:noescape
 func sbrCovRVV(cov *float64, x *complex64, n, lf int)
 
+//go:noescape
+func sbrSmoothRowRVV(dst, r0, r1, r2, r3, r4, h *float32, n int)
+
 func dspInit() {
 	fftRadix4 = func(xr, xi, yr, yi, w []float32, s, m int) {
 		if s == 1 {
@@ -135,6 +138,12 @@ func dspInit() {
 	sbrCov = func(cov *[8][32]float64, xl *[sbrCols][32]complex64, lo, hi, lf int) {
 		if hi > lo {
 			sbrCovRVV(&cov[0][lo], &xl[0][lo], hi-lo, lf)
+		}
+	}
+
+	sbrSmoothRow = func(dst, r0, r1, r2, r3, r4 []float32) {
+		if n := len(dst); n > 0 {
+			sbrSmoothRowRVV(&dst[0], &r0[:n][0], &r1[:n][0], &r2[:n][0], &r3[:n][0], &r4[:n][0], &sbrHSmooth[0], n)
 		}
 	}
 }

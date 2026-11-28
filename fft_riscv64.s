@@ -938,3 +938,47 @@ covrow:
 	SUB    X15, X12
 	BNEZ   X12, covgroup
 	RET
+
+// func sbrSmoothRowRVV(dst, r0, r1, r2, r3, r4, h *float32, n int)
+TEXT ·sbrSmoothRowRVV(SB), NOSPLIT, $0-64
+	MOV  dst+0(FP), X10
+	MOV  r0+8(FP), X11
+	MOV  r1+16(FP), X12
+	MOV  r2+24(FP), X13
+	MOV  r3+32(FP), X14
+	MOV  r4+40(FP), X15
+	MOV  h+48(FP), X16
+	MOV  n+56(FP), X17
+	MOVF (X16), F0
+	MOVF 4(X16), F1
+	MOVF 8(X16), F2
+	MOVF 12(X16), F3
+	MOVF 16(X16), F4
+
+smooth:
+	VSETVLI X17, E32, M1, TA, MA, X18
+	VLE32V  (X11), V0
+	VLE32V  (X12), V1
+	VLE32V  (X13), V2
+	VLE32V  (X14), V3
+	VLE32V  (X15), V4
+	VFMULVF F0, V0, V0
+	VFMULVF F1, V1, V1
+	VFADDVV V1, V0, V0
+	VFMULVF F2, V2, V2
+	VFADDVV V2, V0, V0
+	VFMULVF F3, V3, V3
+	VFADDVV V3, V0, V0
+	VFMULVF F4, V4, V4
+	VFADDVV V4, V0, V0
+	VSE32V  V0, (X10)
+	SLLI    $2, X18, X5
+	ADD     X5, X10
+	ADD     X5, X11
+	ADD     X5, X12
+	ADD     X5, X13
+	ADD     X5, X14
+	ADD     X5, X15
+	SUB     X18, X17
+	BNEZ    X17, smooth
+	RET
