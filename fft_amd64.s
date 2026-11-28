@@ -13,6 +13,8 @@ TEXT ·cpuidAVX2(SB), NOSPLIT, $0-1
 	CPUID
 	BTL  $27, CX
 	JNC  no
+	BTL  $28, CX
+	JNC  no
 
 	MOVL   $0, CX
 	XGETBV
