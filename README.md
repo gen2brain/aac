@@ -63,8 +63,8 @@ Mono HE-AAC streams decode to two channels, since parametric stereo may start at
 
 ### Performance
 
-Assembly kernels cover amd64 (AVX2), arm64 (NEON, Go 1.27 and later) and riscv64 (RVV, with
-`GORISCV64=rva23u64`). The `noasm` build tag selects pure Go.
+Assembly kernels cover amd64 (AVX2), arm64 (NEON) and riscv64 (RVV, with `GORISCV64=rva23u64`). The
+`noasm` build tag selects pure Go.
 
 Decoding speed on one core, in multiples of realtime:
 
