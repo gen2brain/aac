@@ -1,4 +1,4 @@
-//go:build arm64 && go1.27 && !noasm
+//go:build arm64 && !noasm
 
 package aac
 
