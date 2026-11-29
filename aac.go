@@ -55,8 +55,9 @@ const pnsSeed = 0x1f2e3d4c
 
 // Decoder decodes AAC access units to PCM.
 type Decoder struct {
-	cfg     Config
-	sfIndex int
+	cfg        Config
+	sbrHeaders int
+	sfIndex    int
 
 	slots []slot
 	used  []bool
@@ -727,7 +728,12 @@ func (d *Decoder) decodeSBR(br *bitReader, slot, kind int, crc bool, end int) er
 	}
 
 	s := d.sbrState(slot)
-	if err := s.parse(br, kind, crc, end); err != nil {
+	s.gotHeader = false
+	err := s.parse(br, kind, crc, end)
+	if s.gotHeader {
+		d.sbrHeaders++
+	}
+	if err != nil {
 		s.valid = false
 		return err
 	}

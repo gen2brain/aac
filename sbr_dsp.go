@@ -49,6 +49,7 @@ type sbrState struct {
 	slots     int
 	header    sbrHeader
 	hasHeader bool
+	gotHeader bool
 	tables    *sbrTables
 	reset     bool
 
@@ -246,7 +247,7 @@ func (s *sbrState) parse(br *bitReader, kind int, crc bool, end int) error {
 		} else if h.limiterBands != s.header.limiterBands {
 			s.tables.buildLimiter(h.limiterBands)
 		}
-		s.header, s.hasHeader = h, true
+		s.header, s.hasHeader, s.gotHeader = h, true, true
 	}
 
 	if !s.hasHeader {

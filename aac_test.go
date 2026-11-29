@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
 
 func TestIMDCT(t *testing.T) {
@@ -216,6 +218,238 @@ func checkEnergy(t *testing.T, pcm []float32, ref []int16, nch int) {
 	}
 }
 
+func readAll(t *testing.T, r *Reader, chunk int) []float32 {
+	var out []float32
+	buf := make([]float32, chunk)
+	for {
+		n, err := r.Read(buf)
+		out = append(out, buf[:n]...)
+		if err == io.EOF {
+			return out
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func readerClips(t *testing.T) map[string][]byte {
+	files, _ := filepath.Glob("testdata/*.aac")
+	clips := map[string][]byte{}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clips[strings.TrimSuffix(filepath.Base(f), ".aac")] = data
+	}
+	clips["lc_44100_blocks"] = adtsBlocks(t, clips["lc_44100"], false)
+	clips["lc_44100_blocks_crc"] = adtsBlocks(t, clips["lc_44100"], true)
+
+	return clips
+}
+
+func TestReader(t *testing.T) {
+	clips := readerClips(t)
+	for _, name := range slices.Sorted(maps.Keys(clips)) {
+		data := clips[name]
+		want, _, err := decodeADTS(t, data)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		for _, wrap := range []func(io.Reader) io.Reader{func(r io.Reader) io.Reader { return r }, iotest.OneByteReader, iotest.HalfReader} {
+			r, err := NewReader(wrap(bytes.NewReader(data)))
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			ch := r.Config().Channels
+			if want := clipChannels[strings.Split(name, "_blocks")[0]]; ch != want {
+				t.Fatalf("%s: %d channels, want %d", name, ch, want)
+			}
+			got := readAll(t, r, 997)
+			if !slices.Equal(got, want) {
+				t.Fatalf("%s: reader gave %d samples, decoder %d", name, len(got), len(want))
+			}
+			if n := r.Length(); n != int64(len(want)/ch) {
+				t.Fatalf("%s: length %d, want %d", name, n, len(want)/ch)
+			}
+			if pos, _ := r.Seek(0, io.SeekCurrent); pos != int64(len(want)/ch) {
+				t.Fatalf("%s: position %d after reading everything, want %d", name, pos, len(want)/ch)
+			}
+		}
+	}
+}
+
+func TestReaderSeek(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	clips := readerClips(t)
+	for _, name := range slices.Sorted(maps.Keys(clips)) {
+		data := clips[name]
+		want, cfg, err := decodeADTS(t, data)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		r, err := NewReader(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		ch := int64(r.Config().Channels)
+		total := r.Length()
+		if total != int64(len(want))/ch {
+			t.Fatalf("%s: length %d before reading, want %d", name, total, int64(len(want))/ch)
+		}
+		targets := []int64{0, total - 1, total, 1, total / 2}
+		for _, at := range []int64{10*2048 + 100, 10*2048 - 1} {
+			if at < total {
+				targets = append(targets, at)
+			}
+		}
+		for range 12 {
+			targets = append(targets, rng.Int64N(total))
+		}
+		for i, at := range targets {
+			var got int64
+			switch i % 3 {
+			case 0:
+				got, err = r.Seek(at, io.SeekStart)
+			case 1:
+				got, err = r.Seek(at-total, io.SeekEnd)
+			default:
+				cur, _ := r.Seek(0, io.SeekCurrent)
+				got, err = r.Seek(at-cur, io.SeekCurrent)
+			}
+			if err != nil || got != at {
+				t.Fatalf("%s: seek to %d gave %d, %v", name, at, got, err)
+			}
+			rest := readAll(t, r, 1499)
+			ref := want[at*ch:]
+			if len(rest) != len(ref) {
+				t.Fatalf("%s: %d samples after seeking to %d, want %d", name, len(rest), at, len(ref))
+			}
+			if !cfg.SBR {
+				if !slices.Equal(rest, ref) {
+					t.Fatalf("%s: samples after seeking to %d differ", name, at)
+				}
+				continue
+			}
+			var sig, noise float64
+			for j := range min(int64(len(rest)), 2048*ch) {
+				e := float64(rest[j] - ref[j])
+				sig += float64(ref[j]) * float64(ref[j])
+				noise += e * e
+			}
+			if noise > 0 && 10*math.Log10(sig/noise) < 40 {
+				t.Fatalf("%s: %.1f dB from the sequential decode after seeking to %d", name, 10*math.Log10(sig/noise), at)
+			}
+			for c := range ch {
+				var e1, e2 float64
+				for j := c; j < min(int64(len(rest)), 2048*ch); j += ch {
+					e1 += float64(rest[j]) * float64(rest[j])
+					e2 += float64(ref[j]) * float64(ref[j])
+				}
+				if e2 > 1e-6 && math.Abs(10*math.Log10(e1/e2)) > 1 {
+					t.Fatalf("%s: channel %d energy %.2f dB off the sequential decode after seeking to %d", name, c, 10*math.Log10(e1/e2), at)
+				}
+			}
+		}
+		u, err := NewReader(iotest.HalfReader(bytes.NewReader(data)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := u.Seek(1, io.SeekStart); err != ErrUnsupported {
+			t.Fatalf("%s: seek on an unseekable reader: %v", name, err)
+		}
+	}
+}
+
+func TestReaderSync(t *testing.T) {
+	data, err := os.ReadFile("testdata/lc_44100.aac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _, err := decodeADTS(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := ParseADTS(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := append(bytes.Clone(data[:first.FrameLength]), data[:7]...)
+	id3 := append([]byte{'I', 'D', '3', 3, 0, 0, 0, 0, byte(len(inner) >> 7), byte(len(inner) & 0x7f)}, inner...)
+	var junk []byte
+	rest := data
+	for k := 0; len(rest) > 0; k++ {
+		h, err := ParseADTS(rest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		junk = append(junk, rest[:h.FrameLength]...)
+		if k%3 == 1 {
+			junk = append(junk, 0xff, 0xf1, 0x00, data[3]&0xc0, 0x01, 0x3f, 0xfc, 0x00, 0x00)
+		}
+		rest = rest[h.FrameLength:]
+	}
+	fake := append(bytes.Clone(data[:7]), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	fake[3], fake[4], fake[5] = fake[3]&^3, 12>>3, fake[5]&0x1f|12&7<<5
+	stream := append(append(append(id3, fake...), junk...), append([]byte("TAG"), make([]byte, 125)...)...)
+	for _, wrap := range []func(io.Reader) io.Reader{func(r io.Reader) io.Reader { return r }, iotest.OneByteReader} {
+		r, err := NewReader(wrap(bytes.NewReader(stream)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := readAll(t, r, 4096); !slices.Equal(got, want) {
+			t.Fatalf("with tags and junk: %d samples, want %d", len(got), len(want))
+		}
+	}
+}
+
+func TestReaderSilence(t *testing.T) {
+	data, err := os.ReadFile("testdata/lc_44100.aac")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.Clone(data)
+	want, _, err := decodeADTS(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offs []int
+	for off := 0; off < len(data); {
+		h, err := ParseADTS(data[off:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		offs = append(offs, off)
+		off += h.FrameLength
+	}
+	h, _ := ParseADTS(data[offs[3]:])
+	for i := offs[3] + h.HeaderLength; i < offs[3]+h.FrameLength; i++ {
+		data[i] = 0xff
+	}
+	d, _ := NewDecoder(h.Config)
+	if _, err := d.DecodeADTS(nil, data[offs[3]:offs[3]+h.FrameLength]); err == nil {
+		t.Fatal("the corrupted frame decodes")
+	}
+	r, err := NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readAll(t, r, 1000)
+	if len(got) != len(want) {
+		t.Fatalf("%d samples with a corrupted frame, want %d", len(got), len(want))
+	}
+	n := 1024 * r.Config().Channels
+	for i, v := range got[3*n : 4*n] {
+		if v != 0 {
+			t.Fatalf("sample %d of the corrupted frame is %v, want silence", i, v)
+		}
+	}
+	if !slices.Equal(got[:3*n], want[:3*n]) {
+		t.Fatal("the frames before the corrupted one differ")
+	}
+}
+
 func TestReset(t *testing.T) {
 	for _, name := range []string{"pns_11025", "he_44100", "hev2_44100", "fdk_48000_71"} {
 		data, err := os.ReadFile("testdata/" + name + ".aac")
@@ -309,17 +543,7 @@ func TestADTSCRC(t *testing.T) {
 	}
 }
 
-func TestADTSBlocks(t *testing.T) {
-	data, err := os.ReadFile("testdata/lc_44100.aac")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	want, _, err := decodeADTS(t, data)
-	if err != nil {
-		t.Fatal(err)
-	}
-
+func adtsBlocks(t *testing.T, data []byte, crc bool) []byte {
 	var raws [][]byte
 	var hdr []byte
 	for len(data) > 0 {
@@ -332,38 +556,52 @@ func TestADTSBlocks(t *testing.T) {
 		data = data[h.FrameLength:]
 	}
 
-	for _, crc := range []bool{false, true} {
-		var out []byte
-		for i := 0; i < len(raws); i += 2 {
-			blocks := raws[i:min(i+2, len(raws))]
-			var body []byte
+	var out []byte
+	for i := 0; i < len(raws); i += 2 {
+		blocks := raws[i:min(i+2, len(raws))]
+		var body []byte
+		if crc && len(blocks) > 1 {
+			body = append(body, 0, 0, 0, 0)
+		}
+		for _, r := range blocks {
+			body = append(body, r...)
 			if crc && len(blocks) > 1 {
-				body = append(body, 0, 0, 0, 0)
+				body = append(body, 0xbe, 0xef)
 			}
-			for _, r := range blocks {
-				body = append(body, r...)
-				if crc && len(blocks) > 1 {
-					body = append(body, 0xbe, 0xef)
-				}
-			}
-			if crc && len(blocks) == 1 {
-				body = append([]byte{0xbe, 0xef}, body...)
-			}
-
-			h := append([]byte(nil), hdr...)
-			if crc {
-				h[1] &^= 1
-			}
-			n := len(h) + len(body)
-			h[3] = h[3]&^3 | byte(n>>11)
-			h[4] = byte(n >> 3)
-			h[5] = h[5]&0x1f | byte(n&7)<<5
-			h[6] = h[6]&^3 | byte(len(blocks)-1)
-			out = append(out, h...)
-			out = append(out, body...)
+		}
+		if crc && len(blocks) == 1 {
+			body = append([]byte{0xbe, 0xef}, body...)
 		}
 
-		got, _, err := decodeADTS(t, out)
+		h := append([]byte(nil), hdr...)
+		if crc {
+			h[1] &^= 1
+		}
+		n := len(h) + len(body)
+		h[3] = h[3]&^3 | byte(n>>11)
+		h[4] = byte(n >> 3)
+		h[5] = h[5]&0x1f | byte(n&7)<<5
+		h[6] = h[6]&^3 | byte(len(blocks)-1)
+		out = append(out, h...)
+		out = append(out, body...)
+	}
+
+	return out
+}
+
+func TestADTSBlocks(t *testing.T) {
+	data, err := os.ReadFile("testdata/lc_44100.aac")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want, _, err := decodeADTS(t, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, crc := range []bool{false, true} {
+		got, _, err := decodeADTS(t, adtsBlocks(t, data, crc))
 		if err != nil {
 			t.Fatalf("crc=%v: %v", crc, err)
 		}
@@ -511,6 +749,34 @@ func TestCorrupt(t *testing.T) {
 			decodeADTS(t, data[:rng.IntN(len(data))])
 		}
 	}
+}
+
+func FuzzReader(f *testing.F) {
+	files, _ := filepath.Glob("testdata/*.aac")
+	for _, file := range files {
+		if data, err := os.ReadFile(file); err == nil {
+			f.Add(data[:min(len(data), 4096)])
+		}
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		buf := make([]float32, 4096)
+		for _, src := range []io.Reader{bytes.NewReader(data), iotest.HalfReader(bytes.NewReader(data))} {
+			r, err := NewReader(src)
+			if err != nil {
+				continue
+			}
+			if n := r.Length(); n > 0 {
+				r.Seek(n/2, io.SeekStart)
+				r.Seek(-1, io.SeekEnd)
+				r.Seek(0, io.SeekStart)
+			}
+			for range 1000 {
+				if _, err := r.Read(buf); err != nil {
+					break
+				}
+			}
+		}
+	})
 }
 
 func FuzzDecodeADTS(f *testing.F) {
