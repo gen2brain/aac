@@ -7,6 +7,21 @@ dependencies.
 
 ### Decoding
 
+From a file or a stream (ADTS):
+
+```go
+r, err := aac.NewReader(f)
+
+buf := make([]float32, 4096)
+for {
+    n, err := r.Read(buf)
+    ...
+}
+```
+
+`r.Config()` gives the output rate and channels and `r.Length()` the length in samples per
+channel. With an `io.ReadSeeker`, `r.Seek` seeks to a sample.
+
 From MP4 or Matroska, with the AudioSpecificConfig of the track and one access unit at a time:
 
 ```go
